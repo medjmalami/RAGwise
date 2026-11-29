@@ -35,9 +35,13 @@ async def get_conversations(
         before_id=before_id,
     )
     return ConversationListResponse(
-        conversations=[ConversationResponse.model_validate(item) for item in conversations],
+        conversations=[
+            ConversationResponse.model_validate(item) for item in conversations
+        ],
         has_more=has_more,
-        next_before_updated_at=conversations[-1].updated_at if has_more and conversations else None,
+        next_before_updated_at=conversations[-1].updated_at
+        if has_more and conversations
+        else None,
         next_before_id=conversations[-1].id if has_more and conversations else None,
     )
 

@@ -281,7 +281,7 @@ def main():
                 json_content = re.sub(r"\n\s*\n\s*", "\n", json_content)
                 json_path.write_text(json_content, encoding="utf-8")
                 print(
-                    f"  Cleaned up JSON paths, stripped base64, and sanitized descriptions."
+                    "  Cleaned up JSON paths, stripped base64, and sanitized descriptions."
                 )
 
             # 5. FIX MARKDOWN PATHS & SANITIZE DESCRIPTIONS
@@ -297,7 +297,7 @@ def main():
                     r"<thought>.*?(?:</thought>|$)", "", md_content, flags=re.DOTALL
                 )
                 md_path.write_text(md_content, encoding="utf-8")
-                print(f"  Cleaned up Markdown image paths and sanitized descriptions.")
+                print("  Cleaned up Markdown image paths and sanitized descriptions.")
 
         except Exception as e:
             print(f"  Error saving/cleaning {paper_id}: {e}")

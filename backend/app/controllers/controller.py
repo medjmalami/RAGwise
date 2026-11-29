@@ -366,7 +366,9 @@ async def _produce(
                 "conversation_id": ctx.conversation_id,
                 "title": title,
                 "answer": answer,
-                "sources": [{**_public_source(c), "images": c.get("images", [])} for c in chunks],
+                "sources": [
+                    {**_public_source(c), "images": c.get("images", [])} for c in chunks
+                ],
             },
         )
 

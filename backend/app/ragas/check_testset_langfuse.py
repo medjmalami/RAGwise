@@ -17,7 +17,6 @@ import os
 import sys
 
 import pandas as pd
-from pandas._libs.lib import i8max
 
 from app.config.config import settings
 

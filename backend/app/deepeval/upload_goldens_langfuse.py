@@ -167,9 +167,7 @@ def main():
             # We keep the list-valued fields (even if empty) because they are
             # structural — an empty `evolutions` list is meaningful.
             metadata = {
-                k: v
-                for k, v in metadata.items()
-                if v is not None or k in LIST_COLUMNS
+                k: v for k, v in metadata.items() if v is not None or k in LIST_COLUMNS
             }
             metadata["source"] = "deepeval"
 

@@ -144,7 +144,10 @@ def check_columns(df):
         c for c in LIST_COLUMNS if c not in df.columns and c not in REQUIRED_COLUMNS
     ]
     if optional_missing:
-        log(WARN, f"Optional list columns missing (will default to []): {optional_missing}")
+        log(
+            WARN,
+            f"Optional list columns missing (will default to []): {optional_missing}",
+        )
 
 
 def check_json_list_columns(df):

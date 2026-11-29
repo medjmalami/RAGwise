@@ -1,4 +1,5 @@
 """Run from backend: PYTHONPATH=. .venv/bin/python scripts/test_source_images.py."""
+
 import tempfile
 import unittest
 from pathlib import Path
