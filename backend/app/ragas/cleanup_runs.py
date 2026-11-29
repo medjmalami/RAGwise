@@ -72,7 +72,7 @@ from_start = normalize_dt(created_at) if created_at else "2000-01-01T00:00:00.00
 print(f"  fromStartTime (normalized): {from_start}")
 
 # === 2. List experiments for this dataset ===
-print(f"\nListing experiments...")
+print("\nListing experiments...")
 
 r = httpx.get(
     f"{BASE}/api/public/experiments",

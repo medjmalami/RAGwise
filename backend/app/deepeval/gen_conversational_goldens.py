@@ -129,9 +129,7 @@ EXPECTED_OUTCOME_FORMAT = (
 # --------------------------------------------------------------------------- #
 # Qdrant side: scanning, anchors, neighbours
 # --------------------------------------------------------------------------- #
-import re as _re
-
-_CAPTION_RE = _re.compile(r"^(Figure|Fig\.?|Table|Tab\.?)\s*\d+", _re.IGNORECASE)
+_CAPTION_RE = re.compile(r"^(Figure|Fig\.?|Table|Tab\.?)\s*\d+", re.IGNORECASE)
 
 
 def chunk_is_eligible(payload, args, junk_re) -> bool:

@@ -123,7 +123,9 @@ async def list_conversations(
         )
 
     result = await db.execute(
-        stmt.order_by(Conversation.updated_at.desc(), Conversation.id.desc()).limit(limit + 1)
+        stmt.order_by(Conversation.updated_at.desc(), Conversation.id.desc()).limit(
+            limit + 1
+        )
     )
     rows = list(result.scalars().all())
     return rows[:limit], len(rows) > limit
@@ -141,9 +143,7 @@ async def get_conversation_messages(
     if before_id is not None:
         stmt = stmt.where(Message.id < before_id)
 
-    result = await db.execute(
-        stmt.order_by(Message.id.desc()).limit(limit + 1)
-    )
+    result = await db.execute(stmt.order_by(Message.id.desc()).limit(limit + 1))
     rows = list(result.scalars().all())
     has_more = len(rows) > limit
     return list(reversed(rows[:limit])), has_more

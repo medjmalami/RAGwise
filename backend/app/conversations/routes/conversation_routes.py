@@ -8,7 +8,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import get_current_user
 from app.conversations.controllers import conversation_controller
-from app.conversations.schemas import ConversationDetailResponse, ConversationListResponse
+from app.conversations.schemas import (
+    ConversationDetailResponse,
+    ConversationListResponse,
+)
 from app.db.db import get_session
 from app.db.models import User, Message, Conversation
 from pathlib import Path
@@ -25,11 +28,14 @@ async def get_image(
     db: AsyncSession = Depends(get_session),
 ):
     authorized = await db.scalar(
-        select(Message.id).join(Conversation).where(
+        select(Message.id)
+        .join(Conversation)
+        .where(
             Conversation.id == conversation_id,
             Conversation.user_id == user.id,
             Message.sources.contains([{"images": [{"path": path}]}]),
-        ).limit(1)
+        )
+        .limit(1)
     )
     if authorized is None:
         raise HTTPException(404, "Image not found")
@@ -38,10 +44,27 @@ async def get_image(
         raise HTTPException(404, "Image not found")
     root = Path(root_value).resolve()
     target = (root / path).resolve()
-    media_types = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
-    if not target.is_relative_to(root) or not target.is_file() or target.suffix.lower() not in media_types:
+    media_types = {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+        ".gif": "image/gif",
+    }
+    if (
+        not target.is_relative_to(root)
+        or not target.is_file()
+        or target.suffix.lower() not in media_types
+    ):
         raise HTTPException(404, "Image not found")
-    return FileResponse(target, media_type=media_types[target.suffix.lower()], headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+    return FileResponse(
+        target,
+        media_type=media_types[target.suffix.lower()],
+        headers={
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("", response_model=ConversationListResponse)

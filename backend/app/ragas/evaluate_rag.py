@@ -341,7 +341,11 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="Dataset run name (default: auto with timestamp)",
     )
-    p.add_argument("--use-cache", action="store_true", help="Opt into semantic caching; disabled for baseline evaluations")
+    p.add_argument(
+        "--use-cache",
+        action="store_true",
+        help="Opt into semantic caching; disabled for baseline evaluations",
+    )
     p.add_argument("--top-k", type=int, default=5)
     p.add_argument(
         "--limit", type=int, default=None, help="Only evaluate the first N items"
