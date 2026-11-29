@@ -133,6 +133,8 @@ uv sync
 uv run alembic upgrade head
 ```
 
+The default `uv sync` includes indexing, evaluation, Ruff, and BasedPyright. For an API-only deployment, install with `uv sync --locked --no-dev` and use `uv run --locked --no-dev` to launch the API or run migrations.
+
 ### 4. Start Ollama and the API
 
 Make sure Ollama is running and can serve `gemma4:31b-cloud`. Then, from `backend/`:
@@ -154,6 +156,24 @@ bun run dev -- --port 3001
 ```
 
 Open `http://localhost:3001`. The backend CORS configuration currently allows this local origin. With npm, use `npm install` and `npm run dev -- --port 3001`.
+
+## Backend checks
+
+GitHub Actions checks formatting and lint across the backend and runs BasedPyright on `backend/app/` for pull requests and pushes to `main`. The same commands run locally from `backend/`.
+
+```bash
+uv run --locked --only-group lint ruff format --check
+uv run --locked --only-group lint ruff check
+uv run --locked basedpyright --pythonpath .venv/bin/python
+```
+
+CI also audits the locked production dependency tree with `pip-audit`. To run the audit locally from `backend/`, export the dependency list and pass it to the auditor.
+
+```bash
+audit_requirements=$(mktemp)
+uv export --quiet --locked --no-default-groups --no-emit-project --output-file "$audit_requirements" &&
+  uv run --locked --only-group audit pip-audit --strict --require-hashes --disable-pip --requirement "$audit_requirements"
+```
 
 ## Using the application
 

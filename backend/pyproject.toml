@@ -7,38 +7,49 @@ requires-python = ">=3.11"
 dependencies = [
     "alembic>=1.19.2",
     "asyncpg>=0.31.0",
-    "beautifulsoup4>=4.15.0",
-    "docling-ibm-models>=3.14.0",
-    "docling-parse>=7.15.0",
-    "docling-slim[convert-core,docling-parse,extract-core,feat-chunking,format-html,format-html-render,format-pdf-pypdfium2]",
     "fastapi[standard]>=0.142.2",
-    "feedparser>=6.0.14",
     "flagembedding>=1.4.2",
     "langchain-core>=0.3.0",
-    "langchain-huggingface>=1.2.2",
     "pydantic-settings>=2.15.0",
-    "python-dotenv>=1.2.3",
     "qdrant-client>=1.19.0",
-    "ragas>=0.4,<0.5",
-    "langchain-community<0.4.2",
-    "requests>=2.34.2",
     "sqlalchemy[asyncio]>=2.0.52",
     "uvicorn>=0.52.4",
-    "rapidfuzz>=3.14.6",
-    "langchain-ollama>=1.1.0",
     "langfuse>=4.15.4",
     "langgraph>=1.2.11",
     "cohere>=7.1.1",
     "argon2-cffi>=25.1.0",
     "pyjwt>=2.15.1",
     "pydantic[email]>=2.13.4",
-    "deepeval>=4.3.2",
-    "json-repair>=0.64.2",
     "langchain-openai>=1.6.2",
 ]
 
 [tool.uv.sources]
 docling-slim = { git = "https://github.com/medjmalami/docling.git", rev = "2b63ba80dafeed09d36efeccba347f7753f57810" }
+
+[dependency-groups]
+dev = [
+    "basedpyright",
+    { include-group = "lint" },
+    "beautifulsoup4>=4.15.0",
+    "deepeval>=4.3.2",
+    "docling-ibm-models>=3.14.0",
+    "docling-parse>=7.15.0",
+    "docling-slim[convert-core,docling-parse,extract-core,feat-chunking,format-html,format-html-render,format-pdf-pypdfium2]",
+    "feedparser>=6.0.14",
+    "json-repair>=0.64.2",
+    "langchain-community<0.4.2",
+    "langchain-huggingface>=1.2.2",
+    "langchain-ollama>=1.1.0",
+    "python-dotenv>=1.2.3",
+    "ragas>=0.4,<0.5",
+    "rapidfuzz>=3.14.6",
+    "requests>=2.34.2",
+]
+audit = ["pip-audit"]
+lint = ["ruff"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
 
 [tool.basedpyright]
 include = ["app"]
