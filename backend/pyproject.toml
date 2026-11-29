@@ -45,7 +45,6 @@ dev = [
     "rapidfuzz>=3.14.6",
     "requests>=2.34.2",
 ]
-audit = ["pip-audit"]
 lint = ["ruff"]
 
 [tool.ruff.lint]

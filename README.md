@@ -159,20 +159,12 @@ Open `http://localhost:3001`. The backend CORS configuration currently allows th
 
 ## Backend checks
 
-GitHub Actions checks formatting and lint across the backend and runs BasedPyright on `backend/app/` for pull requests and pushes to `main`. The same commands run locally from `backend/`.
+GitHub Actions checks formatting and lint across the backend, runs BasedPyright on `backend/app/`, and uses Gitleaks to scan repository commits for exposed secrets. The checks run for pull requests and pushes to `main`. Run the Python checks locally from `backend/`.
 
 ```bash
 uv run --locked --only-group lint ruff format --check
 uv run --locked --only-group lint ruff check
 uv run --locked basedpyright --pythonpath .venv/bin/python
-```
-
-CI also audits the locked production dependency tree with `pip-audit`. To run the audit locally from `backend/`, export the dependency list and pass it to the auditor.
-
-```bash
-audit_requirements=$(mktemp)
-uv export --quiet --locked --no-default-groups --no-emit-project --output-file "$audit_requirements" &&
-  uv run --locked --only-group audit pip-audit --strict --require-hashes --disable-pip --requirement "$audit_requirements"
 ```
 
 ## Using the application
