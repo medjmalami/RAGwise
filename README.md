@@ -4,6 +4,16 @@ RAGWise is a research-paper question-answering application. It indexes arXiv pap
 
 The checked-in `backend/arxiv_rag_metadata.jsonl` contains 3,069 arXiv metadata records. The current indexing flow fetches arXiv HTML from `arxiv.org/html`, records unavailable papers, and parses HTML; it does not use an ar5iv fallback or process PDFs. The separate `papersDownload.py` utility can download PDFs, but it is not part of this parsing flow.
 
+## Chat demo
+
+RAGWise answers a question about LIA-RAG with inline citations. The Sources panel shows which paper and passages support the answer.
+
+![RAGWise chat showing the LIA-RAG question, a cited answer, and the open Sources panel](assets/ragwise-chat-citations.png)
+
+Farther down the same answer, figures from the cited paper appear directly in the chat.
+
+![RAGWise chat showing two figures from the cited paper at the end of the answer](assets/ragwise-chat-figures.png)
+
 ## How it works
 
 ```text
