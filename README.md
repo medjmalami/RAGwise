@@ -16,17 +16,41 @@ Farther down the same answer, figures from the cited paper appear directly in th
 
 ## How it works
 
+### Indexing arXiv papers
+
 ```text
 arXiv HTML and images
   → preprocessing and Docling parsing
   → token-aware chunks with paper and image metadata
   → BGE-M3 dense and sparse embeddings in Qdrant
-  → conversation-aware query rewrite
-  → hybrid retrieval and Cohere reranking
-  → Ollama answer generation, with relevant figures when available
 ```
 
-The backend streams answers and retrieved sources to the UI as Server-Sent Events. Accounts, refresh sessions, conversations, messages, and conversation summaries are stored in PostgreSQL. Langfuse receives traces; RAGAS scripts can evaluate a Langfuse dataset.
+### Answering a chat question
+
+```mermaid
+flowchart TD
+    Question["Chat question"] --> History{"Conversation history?"}
+    History -->|Yes| Rewrite["Rewrite for search using recent turns and any summary"]
+    History -->|No| Cache{"Semantic cache enabled?"}
+    Cache -->|Yes| Lookup["Look up similar questions in Qdrant"]
+    Lookup -->|Hit| Replay["Replay the cached answer, sources, and figure references"]
+    Lookup -->|Miss or error| Retrieve["Run dense and sparse retrieval in Qdrant"]
+    Cache -->|No| Retrieve
+    Rewrite --> Retrieve
+    Retrieve --> Rerank["Rerank candidate passages with Cohere"]
+    Rerank --> Generate["Generate a cited answer with Ollama using passages and available figures"]
+    Generate -->|Eligible first-turn result| Store["Write to the semantic cache"]
+    Generate -->|Otherwise| Save["Save the chat turn to PostgreSQL"]
+    Store --> Save
+    Replay --> Save
+    Save --> Done["Send the final SSE event to the chat UI"]
+```
+
+On a first question, the [semantic cache](#semantic-response-cache) matches the question's dense embedding by cosine similarity. A hit skips retrieval, reranking, and generation. On a miss, retrieval reuses the dense and sparse embeddings computed for the lookup. Follow-ups bypass the cache and use a standalone search query rewritten from the conversation context.
+
+Qdrant combines the BGE-M3 dense and sparse rankings with reciprocal rank fusion. In chat, Cohere reranks up to 50 candidates and selects five passages. If Cohere fails, the backend keeps the top five in Qdrant's fused order. Ollama uses the selected passages and available figures to generate a cited answer. If the call with images fails, it retries with text alone.
+
+The backend sends sources and answer text to the UI through Server-Sent Events and emits `done` after saving the turn. PostgreSQL also stores accounts, refresh sessions, and rolling conversation summaries. Langfuse records traces that can be used for evaluation with RAGAS.
 
 ## Repository layout
 
