@@ -27,24 +27,7 @@ arXiv HTML and images
 
 ### Answering a chat question
 
-```mermaid
-flowchart TD
-    Question["Chat question"] --> History{"Conversation history?"}
-    History -->|Yes| Rewrite["Rewrite for search using recent turns and any summary"]
-    History -->|No| Cache{"Semantic cache enabled?"}
-    Cache -->|Yes| Lookup["Look up similar questions in Qdrant"]
-    Lookup -->|Hit| Replay["Replay the cached answer, sources, and figure references"]
-    Lookup -->|Miss or error| Retrieve["Run dense and sparse retrieval in Qdrant"]
-    Cache -->|No| Retrieve
-    Rewrite --> Retrieve
-    Retrieve --> Rerank["Rerank candidate passages with Cohere"]
-    Rerank --> Generate["Generate a cited answer with Ollama using passages and available figures"]
-    Generate -->|Eligible first-turn result| Store["Write to the semantic cache"]
-    Generate -->|Otherwise| Save["Save the chat turn to PostgreSQL"]
-    Store --> Save
-    Replay --> Save
-    Save --> Done["Send the final SSE event to the chat UI"]
-```
+[![LangGraph response pipeline showing first-question cache lookup, follow-up rewriting, Qdrant retrieval, Cohere reranking, Ollama generation, and PostgreSQL turn persistence](assets/ragwise-response-pipeline.png)](assets/ragwise-response-pipeline.png)
 
 On a first question, the [semantic cache](#semantic-response-cache) matches the question's dense embedding by cosine similarity. A hit skips retrieval, reranking, and generation. On a miss, retrieval reuses the dense and sparse embeddings computed for the lookup. Follow-ups bypass the cache and use a standalone search query rewritten from the conversation context.
 
