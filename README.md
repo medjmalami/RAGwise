@@ -303,6 +303,25 @@ Useful options include `--dataset`, `--run-name`, `--limit`, `--concurrency`,
 and `OLLAMA_HOST` by default; the judge uses `JUDGE_MODEL` or
 `OLLAMA_JUDGE_MODEL`, and `JUDGE_OLLAMA_HOST` or `OLLAMA_HOST`.
 
+### Semantic cache benchmark
+
+From `backend/`, run the benchmark against the uploaded `ragwise_cache_testset` dataset:
+
+```bash
+uv run python -m app.cache.evaluate_cache --limit 1
+uv run python -m app.cache.evaluate_cache --run-name cache-benchmark
+```
+
+Use `--dataset` to select another Langfuse dataset. The benchmark uses the app's RAG graph and requires the indexed Qdrant corpus, configured model services, and Langfuse credentials.
+
+Each case starts with a temporary Qdrant collection. The seed can write to it, and only the cache-enabled probe can read from it. The script times the same probe with caching on and off, alternates which timed probe runs first, and deletes the temporary collection after each case. Langfuse records the expected outcome, actual cache status, verdict, and timings. The run summary compares mean probe latency for observed hits and misses separately.
+
+Cases and probes run sequentially. The benchmark allows at least 6.1 seconds between Cohere rerank requests by default, matching DeepEval. Set `--rerank-interval` to adjust the spacing. Probe timings exclude the pacing delay.
+
+Boundary cases record an observation without a pass or fail. The future guardrail case is reported as unsupported. The command exits with status 1 if a case fails or the run is incomplete.
+
+In Langfuse's experiment comparison table, select `cache_observed` under **Layout** to see the probe's cache status per case alongside **Expected Output**. Select `cache_verdict` to see the benchmark verdict in the same table.
+
 ### Evaluation results
 
 These results were measured on the 100-question synthetic testset with RAGAS, using local Ollama `gemma4:31b` as the judge and BGE-M3 embeddings for answer relevancy.
