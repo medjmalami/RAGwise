@@ -82,6 +82,8 @@ def ensure_cache_collection(client: QdrantClient, name: str) -> bool:
 def write_skip_reason(state: Mapping[str, Any]) -> str | None:
     if not state.get("chunks"):
         return "no_chunks"
+    if state.get("retrieval_failed"):
+        return "retrieval_failed"
     if state.get("rerank_fallback") or state.get("image_fallback"):
         return "fallback"
     answer = (state.get("answer") or "").strip()
