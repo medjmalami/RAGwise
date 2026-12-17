@@ -60,10 +60,10 @@ SSE_HEADERS = {
             "description": (
                 "Server-Sent Events stream. Events (JSON `data`): "
                 "`title` {title} (new conversations only); "
-                "`sources` [{score, chunk_id, paper_id, text, payload}]; "
+                "`sources` [{score, chunk_id, paper_id, text, payload, images}]; "
                 "`token` {text}; "
                 "`reset` {} (discard the text streamed so far); "
-                "`done` {conversation_id, title, answer} (sent after the turn is "
+                "`done` {conversation_id, title, answer, sources} (sent after the turn is "
                 "saved; `answer` is authoritative); "
                 "`error` {detail} (terminal, nothing saved). "
                 "Lines starting with ':' are keepalives."

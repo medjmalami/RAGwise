@@ -52,7 +52,6 @@ class LLMs:
     main: PathImageChatOpenAI
     summary: ChatOpenAI
     title: ChatOpenAI
-    rewrite: ChatOpenAI
 
 
 def build_llms() -> LLMs:
@@ -75,13 +74,6 @@ def build_llms() -> LLMs:
             model=settings.llm_title_model,
             temperature=0.3,
             max_tokens=64,
-            thinking=False,
-        ),
-        rewrite=_make(
-            ChatOpenAI,
-            model=settings.llm_rewrite_model,
-            temperature=0,
-            max_tokens=128,
             thinking=False,
         ),
     )

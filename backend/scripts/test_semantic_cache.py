@@ -13,10 +13,12 @@ from types import SimpleNamespace
 from uuid import uuid4
 from unittest.mock import AsyncMock, create_autospec, patch
 
-from langchain_core.language_models.fake_chat_models import FakeListChatModel
+from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+from langchain_core.messages import AIMessage
 from qdrant_client import QdrantClient
 from qdrant_client.http.models import QueryResponse
-from app.graph.rag_graph import build_rag_graph
+from app.graph.rag_graph import NO_DOCS_ANSWER, SEARCH_FAILED_ANSWER, build_rag_graph
 from app.services.rerank import CohereReranker
 from app.services.retrieve_from_qdrant import QueryEmbedder, retrieve_top_k
 from app.services.semantic_cache import (
@@ -40,10 +42,22 @@ CHUNKS = [
 INPUT = {
     "query": "What is the evidence?",
     "top_k": 5,
-    "paper_id": None,
-    "has_picture": None,
     "history": [],
 }
+
+
+class ToolChatModel(FakeMessagesListChatModel):
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+
+def search(query=INPUT["query"], **filters):
+    return AIMessage(
+        content="Provisional text that should never be sent to chat.",
+        tool_calls=[
+            {"name": "retrieve", "id": uuid4().hex, "args": {"query": query, **filters}}
+        ],
+    )
 
 
 class CacheTests(unittest.IsolatedAsyncioTestCase):
@@ -72,7 +86,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         self.rerank_mock: AsyncMock = reranker.rerank
         self.rerank_mock.side_effect = lambda **kwargs: kwargs["chunks"]
         self.reranker: CohereReranker = reranker
-        self.llm = FakeListChatModel(responses=["Supported answer [1]."])
+        self.llm = ToolChatModel(responses=[search(), AIMessage(content="Supported answer [1].")])
 
     async def asyncTearDown(self):
         if self.live:
@@ -138,9 +152,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
                 "miss",
             )
             self.assertEqual(
-                (await self.graph(use_cache=True).ainvoke({**INPUT, "paper_id": "p1"}))[
-                    "cache_status"
-                ],
+                (await self.graph(use_cache=True).ainvoke({**INPUT, "top_k": 1}))["cache_status"],
                 "miss",
             )
 
@@ -203,23 +215,89 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
             write.assert_not_called()
 
     async def test_no_docs_and_abstention(self):
-        for chunks, answer in [
-            ([], "unused"),
-            (CHUNKS, "I don't know."),
-            (CHUNKS, "I cannot determine this from the context."),
+        for hits, answer, expected in [
+            ([], "unused", NO_DOCS_ANSWER),
+            (RuntimeError("offline"), "unused", SEARCH_FAILED_ANSWER),
+            (CHUNKS, "I don't know.", "I don't know."),
+            (CHUNKS, "I cannot determine this from the context.", "I cannot determine this from the context."),
         ]:
-            self.llm = FakeListChatModel(responses=[answer])
+            self.llm = ToolChatModel(responses=[search(), AIMessage(content=answer)])
             with (
                 patch("app.graph.rag_graph.embed_query", return_value=EMBEDDED),
                 patch(
                     "app.graph.rag_graph.retrieve_top_k",
-                    return_value=copy.deepcopy(chunks),
+                    side_effect=[copy.deepcopy(hits)],
                 ),
                 patch.object(self.cache, "write", new_callable=AsyncMock) as write,
             ):
                 result = await self.graph(use_cache=True).ainvoke(INPUT)
                 self.assertEqual(result["cache_write_status"], "skipped")
+                self.assertEqual(result["answer"], expected)
                 write.assert_not_called()
+
+    async def test_direct_reply_has_no_retrieval_or_cache_write(self):
+        self.llm = ToolChatModel(responses=[AIMessage(content="Hello!")])
+        with (
+            patch("app.graph.rag_graph.embed_query", return_value=EMBEDDED),
+            patch("app.graph.rag_graph.retrieve_top_k") as retrieve,
+            patch.object(self.cache, "write", new_callable=AsyncMock) as write,
+        ):
+            result = await self.graph(use_cache=True).ainvoke({**INPUT, "query": "Hi"})
+        self.assertEqual(result["answer"], "Hello!")
+        self.assertEqual(result["chunks"], [])
+        self.assertEqual(result["cache_skip_reason"], "no_chunks")
+        retrieve.assert_not_called()
+        write.assert_not_called()
+
+    async def test_tool_loop_keeps_sources_and_streams_only_final_answer(self):
+        from app.controllers import controller
+
+        second_chunk = {**CHUNKS[0], "chunk_id": "c2", "text": "More evidence"}
+        self.llm = ToolChatModel(responses=[
+            search("first", paper_id="p1", has_picture=True),
+            search("second", has_picture=False),
+            search("third"),
+            AIMessage(content="Final [1] and [2]."),
+        ])
+        ctx = controller.TurnContext(
+            query=INPUT["query"],
+            is_new=True,
+            history=[],
+            existing_title=None,
+            summary=None,
+            summary_upto_id=None,
+            user_id=1,
+            conversation_id=uuid4(),
+        )
+        events = []
+        with (
+            patch("app.graph.rag_graph.embed_query", return_value=EMBEDDED),
+            patch(
+                "app.graph.rag_graph.retrieve_top_k",
+                side_effect=[copy.deepcopy(CHUNKS), RuntimeError("offline"), [
+                    *copy.deepcopy(CHUNKS), second_chunk,
+                ]],
+            ) as retrieve,
+            patch("app.controllers.controller.propagate_attributes", return_value=nullcontext()),
+        ):
+            chunks, answer = await controller._stream_graph(
+                ctx, self.graph(use_cache=True), BaseCallbackHandler(), None, [],
+                lambda event, data: events.append((event, data)),
+            )
+        self.assertEqual(answer, "Final [1] and [2].")
+        self.assertEqual([chunk["chunk_id"] for chunk in chunks], ["c1", "c2"])
+        self.assertEqual([event for event, _ in events], ["sources", "token"])
+        self.assertEqual(events[1][1]["text"], answer)
+        calls = [call.kwargs for call in retrieve.call_args_list]
+        self.assertEqual([call["query"] for call in calls], ["first", "second", "third"])
+        self.assertTrue(all(call["embedded"] is None for call in calls))
+        self.assertEqual(
+            [(part.key, part.match.value) for part in calls[0]["query_filter"].must],
+            [("paper_id", "p1"), ("has_picture", True)],
+        )
+        self.assertEqual(calls[1]["query_filter"].must[0].match.value, False)
+        self.assertIsNone(calls[2]["query_filter"])
+        self.assertEqual([call.kwargs["top_n"] for call in self.rerank_mock.await_args_list], [5, 5])
 
     async def test_timeout_and_cancellation(self):
         cache = SemanticCache(self.client, CacheOptions(timeout_seconds=0.01))

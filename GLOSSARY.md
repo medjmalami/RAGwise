@@ -4,6 +4,22 @@ RAGwise answers questions using a research corpus and can reuse answers through 
 
 ## Language
 
+**First question**
+
+A question with no prior conversation messages and no summary of earlier messages.
+
+**Follow-up question**
+
+A question with prior conversation messages, a summary of earlier messages, or both.
+
+**Research question**
+
+A question whose answer needs evidence from the research corpus.
+
+**Conversational request**
+
+A request that can be answered directly from the conversation, such as a greeting or a request to summarize the chat.
+
 **Cache case**:
 A seed query and a probe query with an expected cache outcome for the probe. A case may specify conditions that affect that outcome.
 _Avoid_: Unit test

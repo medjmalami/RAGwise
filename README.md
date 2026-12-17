@@ -27,9 +27,20 @@ arXiv HTML and images
 
 ### Answering a chat question
 
-[![LangGraph response pipeline showing first-question cache lookup, follow-up rewriting, Qdrant retrieval, Cohere reranking, Ollama generation, and PostgreSQL turn persistence](assets/ragwise-response-pipeline.png)](assets/ragwise-response-pipeline.png)
+```mermaid
+flowchart TD
+    Start([Start]) -->|First question with cache enabled| Read[Read cache]
+    Start -->|Follow-up or cache disabled| Generate[Generate]
+    Read -->|Hit| End([End])
+    Read -->|Miss or error| Generate
+    Generate -->|Tool call, up to three| Retrieve[Retrieve and accumulate sources]
+    Retrieve --> Generate
+    Generate -->|First-question answer with cache enabled| Write[Check cache write eligibility]
+    Generate -->|Other final answer| End
+    Write --> End
+```
 
-On a first question, the [semantic cache](#semantic-response-cache) matches the question's dense embedding by cosine similarity. A hit skips retrieval, reranking, and generation. On a miss, retrieval reuses the dense and sparse embeddings computed for the lookup. Follow-ups bypass the cache and use a standalone search query rewritten from the conversation context.
+On a first question, the [semantic cache](#semantic-response-cache) matches the question's dense embedding by cosine similarity. A hit skips generation and retrieval. On a miss or follow-up, the same LLM can answer a conversational request directly or call retrieval up to three times for research questions. Each call has its own search query and optional paper and figure filters. Retrieval reuses the cache lookup embedding when the search query matches the original question exactly.
 
 Qdrant combines the BGE-M3 dense and sparse rankings with reciprocal rank fusion. In chat, Cohere reranks up to 50 candidates and selects five passages. If Cohere fails, the backend keeps the top five in Qdrant's fused order. Ollama uses the selected passages and available figures to generate a cited answer. If the call with images fails, it retries with text alone.
 
@@ -42,7 +53,7 @@ The backend sends sources and answer text to the UI through Server-Sent Events a
 | `backend/app/main.py` | FastAPI application and startup initialization |
 | `backend/app/auth/` | Sign-up, sign-in, refresh, logout, and current-user routes |
 | `backend/app/conversations/` | Conversation and message history endpoints |
-| `backend/app/graph/rag_graph.py` | Query rewriting, retrieval, reranking, image selection, and generation |
+| `backend/app/graph/rag_graph.py` | Agent-directed retrieval, reranking, image selection, and generation |
 | `backend/app/services/` | Qdrant retrieval, Cohere reranking, conversation summaries, and LLM helpers |
 | `backend/indexing/` | arXiv acquisition, preprocessing, parsing, chunking, and embedding scripts |
 | `backend/app/ragas/` | Dataset preparation and RAGAS evaluation utilities |
@@ -57,7 +68,7 @@ The HTML, assets, parsed files, chunk files, embedding markers, Qdrant data, and
 - Python 3.11 or newer and [uv](https://docs.astral.sh/uv/)
 - Node.js 20 or newer and Bun (or npm)
 - Docker with Compose
-- An Ollama server accessible at `http://localhost:11434`, with `gemma4:31b-cloud` available to it and an active Ollama sign-in for cloud inference
+- An Ollama server accessible at `http://localhost:11434`, with `deepseek-v4.1-flash:1017-cloud` available to it and an active Ollama sign-in for cloud inference
 - API credentials for Langfuse and Cohere. Figure descriptions during indexing use `GEMINI_API_KEY` when enabled.
 
 The backend loads BGE-M3 at startup. The initial run downloads model files and can take time; GPU use is automatic when CUDA is available, otherwise the embedder uses CPU.
@@ -83,9 +94,9 @@ Create `backend/.env` from `backend/.env.example` and provide the backend settin
 | `COHERE_API_KEY` | Cohere reranking |
 | `OTEL_SERVICE_NAME` | OpenTelemetry service name |
 | `JWT_SECRET` | Secret used to sign access tokens |
-| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | Set to `http://localhost:11434/v1`, `ollama`, and `gemma4:31b-cloud` for the Ollama daemon |
-| `LLM_SUMMARY_MODEL`, `LLM_TITLE_MODEL`, `LLM_REWRITE_MODEL` | Optional overrides. Leave unset to use `LLM_MODEL` for all three roles. |
-| `LLM_THINKING_CONTROL`, `LLM_MAIN_THINKING` | Set to `reasoning_effort` and `false` to disable thinking for Ollama Gemma 4 |
+| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | Set to `http://localhost:11434/v1`, `ollama`, and `deepseek-v4.1-flash:1017-cloud` for the Ollama daemon |
+| `LLM_SUMMARY_MODEL`, `LLM_TITLE_MODEL` | Optional overrides. Leave unset to use `LLM_MODEL` for both roles. The main model must support native tool calling. |
+| `LLM_THINKING_CONTROL`, `LLM_MAIN_THINKING` | Set to `reasoning_effort` and `false` to send `reasoning_effort: "none"` to Ollama |
 | `LLM_TOKEN_LIMIT_FIELD` | Set to `max_tokens` to apply output limits on Ollama's chat-completions endpoint |
 | `GEMINI_API_KEY` | Used for figure descriptions during indexing |
 | `COHERE_RERANK_MODEL` | Optional; defaults to `rerank-v3.5` |
@@ -117,7 +128,7 @@ entries automatically. Corpus changes require the explicit version bump above.
 Expired entries are excluded during lookup and deleted at startup and hourly.
 Cache errors fall back to normal processing; startup failure disables caching
 until the next backend restart. The cache shares Qdrant availability with the
-corpus, so an outage that also prevents retrieval can still fail a request.
+corpus, so an outage that also prevents retrieval can leave a research answer without evidence.
 
 Startup ensures the cache collection and indexes. To provision manually, run
 `uv run python scripts/init_qdrant.py --skip-main` from `backend/` (this script
@@ -152,7 +163,7 @@ uv run alembic upgrade head
 
 ### 4. Start Ollama and the API
 
-Make sure Ollama is running and can serve `gemma4:31b-cloud`. Then, from `backend/`:
+Make sure Ollama is running and can serve `deepseek-v4.1-flash:1017-cloud`. Then, from `backend/`:
 
 ```bash
 uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000

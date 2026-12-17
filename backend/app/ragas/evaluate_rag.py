@@ -143,8 +143,6 @@ def make_task(graph, top_k: int, use_images: bool):
             {
                 "query": question,
                 "top_k": top_k,
-                "paper_id": None,
-                "has_picture": None,
                 "history": [],
             },
             config={
@@ -269,7 +267,6 @@ def main(args: argparse.Namespace) -> None:
         llm=llms.main,
         reranker=reranker,
         use_images=args.images,
-        rewrite_llm=llms.rewrite,
         use_cache=args.use_cache,
         cache_options=settings.cache_options(),
     )

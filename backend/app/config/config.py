@@ -47,7 +47,7 @@ class Settings(BaseSettings):
     llm_stream_usage: bool = True
     llm_summary_model: Optional[str] = None
     llm_title_model: Optional[str] = None
-    llm_rewrite_model: Optional[str] = None
+    llm_rewrite_model: Optional[str] = None  # Accepted for existing .env files.
 
     model_config = SettingsConfigDict(env_file=".env")
 
