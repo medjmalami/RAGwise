@@ -51,6 +51,7 @@ MAX_IMAGES_TOTAL = 6
 
 NO_DOCS_ANSWER = "I couldn't find any relevant documents to answer your question."
 SEARCH_FAILED_ANSWER = "I couldn't complete the search for evidence to answer your question."
+PARTIAL_SEARCH_ANSWER = "Some searches failed, and the searches I completed found no relevant documents."
 
 SYSTEM_PROMPT = """You are an expert assistant for an arXiv research corpus.
 Use the retrieve tool for questions that require evidence from research papers. Even \
@@ -153,9 +154,11 @@ class RAGState(_RAGInput, total=False):
     cache_created_at: Optional[int]
     rewritten_query: str  # latest standalone query, kept for evaluation traces
     search_queries: list[str]
+    search_results: list[str]  # one result per attempt, including rejected calls
     pending_tool_call: Optional[AIMessage]
     tool_history: list[BaseMessage]
     retrieval_failed: bool
+    retrieval_succeeded: bool
     candidates: list[dict]  # slim metadata of hybrid candidates across searches
     chunks: list[dict]  # unique reranked chunks in first-seen citation order
     answer: str
@@ -369,7 +372,7 @@ def build_rag_graph(
     cache_store = cache or (SemanticCache(client, options) if use_cache else None)
     # Explicit allowlist: never fingerprint credentials or serialize the entire client.
     cache_config = {
-        "schema": 2,
+        "schema": 3,
         "retrieval_calls": MAX_RETRIEVAL_CALLS,
         "tool": RetrieveInput.model_json_schema(),
         "corpus": options.corpus_version,
@@ -502,41 +505,57 @@ def build_rag_graph(
             return trace_cache({"cache_write_status": "error"})
 
     async def retrieve(state: RAGState) -> dict:
-        message = state["pending_tool_call"]
+        message = state.get("pending_tool_call")
         assert message is not None
-        call = message.tool_calls[0]
-        args = call["args"]
-        query = args["query"]
+        call = message.tool_calls[0] if len(message.tool_calls) == 1 else None
+        request = None
+        if (
+            call is not None
+            and not message.invalid_tool_calls
+            and call["name"] == "retrieve"
+            and call.get("id")
+        ):
+            try:
+                request = RetrieveInput.model_validate(call["args"])
+            except ValueError:
+                pass
+
         top_k = state["top_k"]
         candidate_k = max(RERANK_CANDIDATES, top_k)
         chunks = list(state.get("chunks", []))
         seen = {chunk["chunk_id"] for chunk in chunks if chunk.get("chunk_id")}
-        added: list[int] = []
+        added_citations: list[int] = []
         candidates: list[dict] = []
         rerank_fallback = state.get("rerank_fallback", False)
-        failed = False
-        try:
-            candidates = await asyncio.to_thread(
-                retrieve_top_k,
-                query=query,
-                client=client,
-                embedder=embedder,
-                collection=DEFAULT_COLLECTION,
-                k=candidate_k,
-                prefetch_limit=candidate_k,
-                embedded=state.get("cache_embedding") if query == state["query"] else None,
-                query_filter=_build_filter(args.get("paper_id"), args.get("has_picture")),
-            )
-        except Exception:
-            logger.exception("Retrieval tool failed")
-            failed = True
+        failed = request is None
+        if request is not None:
+            try:
+                candidates = await asyncio.to_thread(
+                    retrieve_top_k,
+                    query=request.query,
+                    client=client,
+                    embedder=embedder,
+                    collection=DEFAULT_COLLECTION,
+                    k=candidate_k,
+                    prefetch_limit=candidate_k,
+                    embedded=(
+                        state.get("cache_embedding")
+                        if request.query == state["query"]
+                        else None
+                    ),
+                    query_filter=_build_filter(request.paper_id, request.has_picture),
+                )
+            except Exception:
+                logger.exception("Retrieval tool failed")
+                failed = True
 
         if candidates:
             for rank, candidate in enumerate(candidates, 1):
                 candidate["hybrid_rank"] = rank
+            assert request is not None
             try:
                 ranked = await reranker.rerank(
-                    query=query, chunks=candidates, top_n=top_k
+                    query=request.query, chunks=candidates, top_n=top_k
                 )
             except Exception:
                 logger.exception("Cohere rerank failed; falling back to hybrid order")
@@ -550,33 +569,33 @@ def build_rag_graph(
                         continue
                     seen.add(chunk_id)
                 chunks.append(chunk)
-                added.append(len(chunks))
+                added_citations.append(len(chunks))
 
-        if failed:
+        if request is None:
+            result = "Search request rejected. Retrieval requires one call with a non-empty query and valid filters."
+        elif failed:
             result = "Search failed. Any evidence from earlier searches is still available."
-        elif added:
-            citations = ", ".join(f"[{n}]" for n in added)
+        elif added_citations:
+            citations = ", ".join(f"[{n}]" for n in added_citations)
             result = f"Search added passages {citations} to the numbered context."
         else:
             result = "Search added no new passages."
-        remaining = MAX_RETRIEVAL_CALLS - len(state.get("search_queries", [])) - 1
+
+        results = [*state.get("search_results", []), result]
+        remaining = MAX_RETRIEVAL_CALLS - len(results)
+        feedback = result
         if remaining:
-            result += (
+            feedback += (
                 f" Searches remaining: {remaining}. If the passages do not answer the specific "
                 "question, call retrieve again with a different query before answering."
             )
-        tool_reply = ToolMessage(
-            content=result,
-            tool_call_id=call["id"],
-            name="retrieve",
-            status="error" if failed else "success",
-        )
-        return {
+        history = list(state.get("tool_history", []))
+        update: dict = {
             "pending_tool_call": None,
-            "tool_history": [*state.get("tool_history", []), message, tool_reply],
-            "rewritten_query": query,
-            "search_queries": [*state.get("search_queries", []), query],
+            "tool_history": history,
+            "search_results": results,
             "retrieval_failed": failed or state.get("retrieval_failed", False),
+            "retrieval_succeeded": not failed or state.get("retrieval_succeeded", False),
             "candidates": [
                 *state.get("candidates", []),
                 *(_slim_candidate(candidate) for candidate in candidates),
@@ -584,11 +603,31 @@ def build_rag_graph(
             "chunks": chunks,
             "rerank_fallback": rerank_fallback,
         }
+        if request is None:
+            # The provider may reject a replay of its malformed tool message.
+            history.append(HumanMessage(content=feedback))
+        else:
+            assert call is not None
+            history.extend([
+                message.model_copy(update={
+                    "content": "",
+                    "tool_calls": [{**call, "args": request.model_dump(exclude_none=True)}],
+                }),
+                ToolMessage(
+                    content=feedback,
+                    tool_call_id=call["id"],
+                    name="retrieve",
+                    status="error" if failed else "success",
+                ),
+            ])
+            update["rewritten_query"] = request.query
+            update["search_queries"] = [*state.get("search_queries", []), request.query]
+        return update
 
     async def generate(state: RAGState, config: RunnableConfig) -> dict:
         chunks = state.get("chunks", [])
-        searches = len(state.get("search_queries", []))
-        tools_available = searches < MAX_RETRIEVAL_CALLS
+        search_results = state.get("search_results", [])
+        tools_available = len(search_results) < MAX_RETRIEVAL_CALLS
         writer = get_stream_writer()
         cache_update = {}
         if "cache_status" not in state:
@@ -602,7 +641,11 @@ def build_rag_graph(
             )
 
         def no_evidence() -> str:
-            return SEARCH_FAILED_ANSWER if state.get("retrieval_failed") else NO_DOCS_ANSWER
+            if not state.get("retrieval_failed"):
+                return NO_DOCS_ANSWER
+            if state.get("retrieval_succeeded"):
+                return PARTIAL_SEARCH_ANSWER
+            return SEARCH_FAILED_ANSWER
 
         if not tools_available and not chunks:
             return {**cache_update, "answer": no_evidence(), "chunks": [], "images_used": []}
@@ -634,10 +677,15 @@ def build_rag_graph(
             messages[0].content += (
                 "\n\nThe search budget is exhausted. Give the final answer now using "
                 "the accumulated evidence and identify any gaps."
+                "\nSearch outcomes:\n" + "\n".join(search_results)
             )
             parts: list[str] = []
             async for message in llm.astream(messages, config=run_config):
-                if message.tool_calls or getattr(message, "tool_call_chunks", []):
+                if (
+                    message.tool_calls
+                    or message.invalid_tool_calls
+                    or getattr(message, "tool_call_chunks", [])
+                ):
                     raise GenerationError("The model requested a tool after the search limit")
                 if text := message.text:
                     parts.append(text)
@@ -663,26 +711,14 @@ def build_rag_graph(
                 raise GenerationError(str(retry_exc)) from retry_exc
 
         image_fallback = image_fallback or state.get("image_fallback", False)
-        if response.invalid_tool_calls or len(response.tool_calls) > 1:
-            raise GenerationError("Expected at most one valid retrieve tool call")
-        if response.tool_calls:
-            call = response.tool_calls[0]
-            if not tools_available or call["name"] != "retrieve" or not call.get("id"):
-                raise GenerationError("Unexpected retrieval tool call")
-            try:
-                request = RetrieveInput.model_validate(call["args"])
-            except ValueError as exc:
-                raise GenerationError("Invalid retrieval tool arguments") from exc
+        if response.tool_calls or response.invalid_tool_calls:
             return {
                 **cache_update,
-                "pending_tool_call": response.model_copy(update={
-                    "content": "",
-                    "tool_calls": [{**call, "args": request.model_dump(exclude_none=True)}],
-                }),
+                "pending_tool_call": response,
                 "image_fallback": image_fallback,
             }
 
-        answer = no_evidence() if searches and not chunks else str(response.text)
+        answer = no_evidence() if search_results and not chunks else str(response.text)
         if not answer.strip():
             raise GenerationError("The model returned an empty answer")
         return {

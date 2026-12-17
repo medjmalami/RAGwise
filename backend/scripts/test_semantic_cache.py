@@ -18,7 +18,12 @@ from langchain_core.language_models.fake_chat_models import FakeMessagesListChat
 from langchain_core.messages import AIMessage
 from qdrant_client import QdrantClient
 from qdrant_client.http.models import QueryResponse
-from app.graph.rag_graph import NO_DOCS_ANSWER, SEARCH_FAILED_ANSWER, build_rag_graph
+from app.graph.rag_graph import (
+    NO_DOCS_ANSWER,
+    PARTIAL_SEARCH_ANSWER,
+    SEARCH_FAILED_ANSWER,
+    build_rag_graph,
+)
 from app.services.rerank import CohereReranker
 from app.services.retrieve_from_qdrant import QueryEmbedder, retrieve_top_k
 from app.services.semantic_cache import (
@@ -248,6 +253,101 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["cache_skip_reason"], "no_chunks")
         retrieve.assert_not_called()
         write.assert_not_called()
+
+    async def test_rejected_tool_requests_consume_attempts_and_preserve_evidence(self):
+        multiple = AIMessage(content="", tool_calls=[
+            *search("first extra query").tool_calls,
+            *search("second extra query").tool_calls,
+        ])
+        malformed = AIMessage(content="", invalid_tool_calls=[
+            {"name": "retrieve", "id": "invalid", "args": "{", "error": "Invalid JSON"},
+        ])
+        for rejected in [search(" "), multiple, malformed]:
+            with self.subTest(rejected=rejected):
+                self.llm = ToolChatModel(responses=[
+                    search("broad"), rejected, search("target"),
+                    AIMessage(content="Final [1]."),
+                ])
+                with patch(
+                    "app.graph.rag_graph.retrieve_top_k",
+                    side_effect=[copy.deepcopy(CHUNKS), []],
+                ) as retrieve:
+                    result = await self.graph(use_cache=False).ainvoke(INPUT)
+                self.assertEqual(
+                    [chunk["chunk_id"] for chunk in result["chunks"]],
+                    [chunk["chunk_id"] for chunk in CHUNKS],
+                )
+                self.assertEqual(result["answer"], "Final [1].")
+                self.assertEqual(result["search_queries"], ["broad", "target"])
+                self.assertEqual(len(result["search_results"]), 3)
+                self.assertIn("Search request rejected", result["search_results"][1])
+                self.assertIn("Searches remaining: 1", result["tool_history"][2].content)
+                self.assertEqual(retrieve.call_count, 2)
+
+    async def test_final_generation_receives_last_search_failure(self):
+        prompts = []
+
+        class CapturePrompts(BaseCallbackHandler):
+            def on_chat_model_start(self, serialized, messages, **kwargs):
+                prompts.extend(messages)
+
+        self.llm = ToolChatModel(responses=[
+            search("first"), search("second"), search("third"),
+            AIMessage(content="Final [1]."),
+        ])
+        with patch(
+            "app.graph.rag_graph.retrieve_top_k",
+            side_effect=[copy.deepcopy(CHUNKS), [], RuntimeError("offline")],
+        ):
+            result = await self.graph(use_cache=False).ainvoke(
+                INPUT, config={"callbacks": [CapturePrompts()]}
+            )
+        self.assertEqual(result["answer"], "Final [1].")
+        final_prompt = prompts[-1][0].content
+        self.assertIn("Search added passages [1]", final_prompt)
+        self.assertIn("Search added no new passages", final_prompt)
+        self.assertIn("Search failed", final_prompt)
+
+    async def test_no_evidence_distinguishes_mixed_search_outcomes(self):
+        for outcomes in [
+            [RuntimeError("offline"), []],
+            [[], RuntimeError("offline")],
+            [[], RuntimeError("offline"), []],
+        ]:
+            with self.subTest(outcomes=outcomes):
+                self.llm = ToolChatModel(responses=[
+                    *(search(f"query {index}") for index in range(len(outcomes))),
+                    AIMessage(content="Unused"),
+                ])
+                with patch("app.graph.rag_graph.retrieve_top_k", side_effect=outcomes):
+                    result = await self.graph(use_cache=False).ainvoke(INPUT)
+                self.assertEqual(result["answer"], PARTIAL_SEARCH_ANSWER)
+                self.assertEqual(result["chunks"], [])
+
+    async def test_search_failure_prevents_cache_write_and_later_request_retries(self):
+        target = {**CHUNKS[0], "chunk_id": "c2", "paper_id": "p2", "text": "Target evidence"}
+        self.llm = ToolChatModel(responses=[
+            search("broad"), search("target"), AIMessage(content="General answer [1]."),
+            search("target"), AIMessage(content="Target answer [1]."),
+        ])
+        graph = self.graph(use_cache=True)
+        with (
+            patch("app.graph.rag_graph.embed_query", return_value=EMBEDDED),
+            patch(
+                "app.graph.rag_graph.retrieve_top_k",
+                side_effect=[copy.deepcopy(CHUNKS), RuntimeError("offline"), [target]],
+            ) as retrieve,
+        ):
+            first = await graph.ainvoke(INPUT)
+            second = await graph.ainvoke(INPUT)
+            third = await graph.ainvoke(INPUT)
+        self.assertEqual(first["cache_skip_reason"], "retrieval_failed")
+        self.assertEqual(first["answer"], "General answer [1].")
+        self.assertEqual(second["cache_status"], "miss")
+        self.assertEqual(second["cache_write_status"], "written")
+        self.assertEqual(third["cache_status"], "hit")
+        self.assertEqual(third["answer"], "Target answer [1].")
+        self.assertEqual(retrieve.call_count, 3)
 
     async def test_tool_loop_keeps_sources_and_streams_only_final_answer(self):
         from app.controllers import controller
