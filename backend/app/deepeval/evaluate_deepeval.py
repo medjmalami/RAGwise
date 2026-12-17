@@ -168,7 +168,6 @@ def build_graph(args: argparse.Namespace):
         llm=llms.main,
         reranker=reranker,
         use_images=args.use_images,
-        rewrite_llm=llms.rewrite,
         use_cache=args.use_cache,
         cache_options=settings.cache_options(),
     )
@@ -348,8 +347,6 @@ def make_task(
                 input_state = {
                     "query": user_input,
                     "top_k": args.top_k,
-                    "paper_id": None,
-                    "has_picture": None,
                     "history": list(history),
                     "history_summary": None,
                 }

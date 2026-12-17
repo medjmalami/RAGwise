@@ -47,7 +47,6 @@ async def lifespan(app: FastAPI):
     app.state.llm = llms.main
     app.state.summary_llm = llms.summary
     app.state.title_llm = llms.title
-    app.state.rewrite_llm = llms.rewrite
 
     print("Initializing Cohere reranker...")
     app.state.reranker = CohereReranker(
@@ -81,7 +80,6 @@ async def lifespan(app: FastAPI):
         client=app.state.qdrant_client,
         llm=app.state.llm,
         reranker=app.state.reranker,
-        rewrite_llm=app.state.rewrite_llm,
         use_cache=cache is not None,
         cache=cache,
     )

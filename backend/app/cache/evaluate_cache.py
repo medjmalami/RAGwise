@@ -98,8 +98,6 @@ async def invoke(graph, query, history, top_k, phase, reranker):
     state = {
         "query": query,
         "top_k": top_k,
-        "paper_id": None,
-        "has_picture": None,
         "history": history,
     }
     config = {"callbacks": [CallbackHandler()], "run_name": phase}
@@ -322,7 +320,6 @@ def run(args):
             embedder=embedder,
             client=qdrant,
             llm=llms.main,
-            rewrite_llm=llms.rewrite,
             reranker=reranker,
             use_images=args.images,
         )

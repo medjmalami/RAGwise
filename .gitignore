@@ -2,3 +2,6 @@ qdrant_storage
 .env
 postgres-data
 docs
+!/docs/
+/docs/*
+!/docs/adr/

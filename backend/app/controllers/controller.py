@@ -14,7 +14,7 @@ Flow of one request
 Events (all `data:` payloads are JSON)
 --------------------------------------
 title    {"title": str}                       new conversations only
-sources  [{score, chunk_id, paper_id, text, payload}]   right after rerank
+sources  [{score, chunk_id, paper_id, text, payload, images}]   final evidence
 token    {"text": str}                        generate node only
 reset    {}                                   image-fallback retry: drop partial text
 done     {"conversation_id", "title", "answer"}  sent AFTER the DB commit; `answer`
@@ -182,8 +182,7 @@ async def _stream_graph(
 ) -> tuple[list[dict], str]:
     chunks: list[dict] = []
     answer: Optional[str] = None
-    current_run: Optional[str] = None  # message id == one LLM run
-    streamed = False
+    sources_sent = False
 
     with propagate_attributes(
         trace_name="rag-answer",
@@ -201,33 +200,24 @@ async def _stream_graph(
             {
                 "query": ctx.query,
                 "top_k": DEFAULT_TOP_K,
-                "paper_id": None,
-                "has_picture": None,
                 "history": history,
                 "history_summary": summary,
             },
             config={"callbacks": [handler]},
-            stream_mode=["messages", "updates"],
+            stream_mode=["custom", "updates"],
         ):
             # With a list of stream modes each item is a (mode, data) tuple, but
             # astream is typed as `dict | Any`, so the checker would otherwise
             # infer `data` as str.
             mode, data = cast(tuple[str, Any], part)
-            if mode == "messages":
-                msg, meta = data
-                # Skip the rewrite node's tokens.
-                if meta.get("langgraph_node") != "generate":
-                    continue
-                text = msg.content
-                if not isinstance(text, str) or not text:
-                    continue
-                # A new message id after tokens were already sent means the
-                # image attempt failed and `generate` retried text-only.
-                if streamed and msg.id != current_run:
+            if mode == "custom":
+                if data["event"] == "reset":
                     emit("reset", {})
-                current_run = msg.id
-                streamed = True
-                emit("token", {"text": text})
+                elif data["event"] == "token":
+                    if not sources_sent:
+                        emit("sources", [_public_source(chunk) for chunk in chunks])
+                        sources_sent = True
+                    emit("token", {"text": data["text"]})
 
             elif mode == "updates":
                 for node, update in data.items():
@@ -235,21 +225,28 @@ async def _stream_graph(
                         continue
                     if node == "retrieve":
                         chunks = update.get("chunks") or []
-                        emit("sources", [_public_source(c) for c in chunks])
-                    elif node == "generate" or (
+                    elif (node == "generate" and "answer" in update) or (
                         node == "read_cache" and update.get("cache_status") == "hit"
                     ):
-                        if node == "read_cache":
-                            chunks = update["chunks"]
-                            emit("sources", [_public_source(c) for c in chunks])
-                            emit("token", {"text": update["answer"]})
-                        answer = update.get("answer")
-                        for chunk in chunks:
-                            chunk["images"] = [
-                                {"path": image["path"], "n": image["n"]}
-                                for image in update.get("images_used", [])
-                                if image.get("chunk_id") == chunk.get("chunk_id")
-                            ]
+                        answer = update["answer"]
+                        chunks = [
+                            {
+                                **chunk,
+                                "images": [
+                                    {"path": image["path"], "n": image["n"]}
+                                    for image in update.get("images_used", [])
+                                    if image["chunk_id"] == chunk.get("chunk_id")
+                                ],
+                            }
+                            for chunk in update["chunks"]
+                        ]
+                        if not sources_sent or update.get("images_used"):
+                            emit("sources", [
+                                {**_public_source(chunk), "images": chunk["images"]}
+                                for chunk in chunks
+                            ])
+                        if not update.get("answer_streamed"):
+                            emit("token", {"text": answer})
 
     if answer is None:
         raise GenerationError("The graph finished without producing an answer")
