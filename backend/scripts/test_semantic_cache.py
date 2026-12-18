@@ -303,6 +303,12 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
                 INPUT, config={"callbacks": [CapturePrompts()]}
             )
         self.assertEqual(result["answer"], "Final [1].")
+        initial_prompt = prompts[0][0].content
+        self.assertIn("return exactly one retrieve call and end your reply", initial_prompt)
+        self.assertIn("A reply containing multiple tool calls is rejected in full", initial_prompt)
+        self.assertIn("Wait for its result and inspect the returned passages", initial_prompt)
+        self.assertIn("up to 3 times for the same user question, in separate replies", initial_prompt)
+        self.assertIn("Searches remaining: 2", prompts[1][-1].content)
         final_prompt = prompts[-1][0].content
         self.assertIn("Search added passages [1]", final_prompt)
         self.assertIn("Search added no new passages", final_prompt)
