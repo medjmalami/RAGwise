@@ -5,3 +5,4 @@ docs
 !/docs/
 /docs/*
 !/docs/adr/
+exports/**/*.json

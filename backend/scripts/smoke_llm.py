@@ -27,10 +27,11 @@ async def main() -> None:
     llms = build_llms()
     await check("title", llms.title, "Reply with exactly three words.")
     await check(
-        "rewrite",
-        llms.rewrite,
-        "Rewrite as a standalone search query: 'what about its limits?' "
-        "(previous topic: RAG chunking). Output only the query.",
+        "summary",
+        llms.summary,
+        "Summarize this exchange in one sentence: "
+        "User: How does chunk size affect retrieval? "
+        "Assistant: Smaller chunks improve precision, while larger chunks retain more context.",
     )
     await check("main-hard", llms.main, HARD_Q)
 

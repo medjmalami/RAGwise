@@ -16,9 +16,13 @@ class CohereReranker:
         api_key: str,
         model: str = DEFAULT_RERANK_MODEL,
         timeout: float = 30.0,
+        *,
+        max_retries: int | None = None,
     ) -> None:
         self.model = model
-        self._client = cohere.AsyncClientV2(api_key=api_key, timeout=timeout)
+        self._client = cohere.AsyncClientV2(
+            api_key=api_key, timeout=timeout, max_retries=max_retries
+        )
 
     async def rerank(
         self,

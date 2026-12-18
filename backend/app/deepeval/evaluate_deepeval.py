@@ -754,7 +754,7 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         "--judge-model",
         default=os.environ.get(
             "JUDGE_MODEL",
-            os.environ.get("OLLAMA_JUDGE_MODEL", "gemma4:31b-cloud"),
+            os.environ.get("OLLAMA_JUDGE_MODEL", "minimax-m3.1-flash:cloud"),
         ),
     )
     judge.add_argument(

@@ -34,6 +34,7 @@ from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models import BaseChatModel
 from langfuse import propagate_attributes
 from langfuse.langchain import CallbackHandler
@@ -175,7 +176,7 @@ async def _make_title(llm: BaseChatModel, query: str, emit: Emit) -> str:
 async def _stream_graph(
     ctx: TurnContext,
     graph: CompiledStateGraph,
-    handler: CallbackHandler,
+    handler: BaseCallbackHandler,
     summary: Optional[str],
     history: list[dict],
     emit: Emit,

@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, create_autospec, patch
 
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from qdrant_client import QdrantClient
 from qdrant_client.http.models import QueryResponse
 from app.graph.rag_graph import (
@@ -284,29 +284,58 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("Searches remaining: 1", result["tool_history"][2].content)
                 self.assertEqual(retrieve.call_count, 2)
 
-    async def test_final_generation_receives_last_search_failure(self):
+    async def test_sequential_searches_keep_queries_and_results_in_model_context(self):
         prompts = []
+        calls_seen_by_model = []
 
         class CapturePrompts(BaseCallbackHandler):
             def on_chat_model_start(self, serialized, messages, **kwargs):
                 prompts.extend(messages)
+                calls_seen_by_model.append(retrieve.call_count)
 
         self.llm = ToolChatModel(responses=[
-            search("first"), search("second"), search("third"),
-            AIMessage(content="Final [1]."),
+            search("broad query"), search("refined query", paper_id="p1"),
+            search("last query"), AIMessage(content="Final [1] [2]."),
         ])
+        target = {**CHUNKS[0], "chunk_id": "c2", "text": "More evidence"}
         with patch(
             "app.graph.rag_graph.retrieve_top_k",
-            side_effect=[copy.deepcopy(CHUNKS), [], RuntimeError("offline")],
-        ):
+            side_effect=[
+                copy.deepcopy(CHUNKS),
+                [target, copy.deepcopy(CHUNKS[0])],
+                RuntimeError("offline"),
+            ],
+        ) as retrieve:
             result = await self.graph(use_cache=False).ainvoke(
                 INPUT, config={"callbacks": [CapturePrompts()]}
             )
-        self.assertEqual(result["answer"], "Final [1].")
-        final_prompt = prompts[-1][0].content
-        self.assertIn("Search added passages [1]", final_prompt)
-        self.assertIn("Search added no new passages", final_prompt)
-        self.assertIn("Search failed", final_prompt)
+        self.assertEqual(calls_seen_by_model, [0, 1, 2, 3])
+        self.assertEqual(retrieve.call_count, 3)
+        self.assertEqual(result["answer"], "Final [1] [2].")
+        self.assertEqual([chunk["chunk_id"] for chunk in result["chunks"]], ["c1", "c2"])
+        self.assertIn("only one retrieve call per reply", prompts[0][0].text)
+        self.assertIn("Searches remaining: 2", prompts[1][-1].content)
+        self.assertIn("Evidence", prompts[1][1].content)
+        self.assertIn("More evidence", prompts[2][1].content)
+        first_result, second_result, third_result = result["search_results"]
+        for prompt, expected_results in [
+            (prompts[1], [first_result]),
+            (prompts[2], [first_result, second_result]),
+        ]:
+            tool_results = [message for message in prompt if isinstance(message, ToolMessage)]
+            self.assertEqual(len(tool_results), len(expected_results))
+            for tool_result, expected in zip(tool_results, expected_results):
+                self.assertTrue(tool_result.text.startswith(expected))
+        self.assertIn('"query":"broad query"', first_result)
+        self.assertIn("Search returned passages [1]", first_result)
+        self.assertIn('"query":"refined query","paper_id":"p1"', second_result)
+        self.assertIn("Search returned passages [2], [1]", second_result)
+        self.assertIn('"query":"last query"', third_result)
+        self.assertIn("Search failed", third_result)
+        self.assertEqual(
+            prompts[-1][-1].content,
+            "Search attempts:\n" + "\n\n".join(result["search_results"]),
+        )
 
     async def test_no_evidence_distinguishes_mixed_search_outcomes(self):
         for outcomes in [
