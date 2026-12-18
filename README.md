@@ -287,7 +287,7 @@ uv run python -m app.ragas.evaluate_rag --limit 1
 uv run python -m app.ragas.evaluate_rag --run-name baseline --top-k 5
 ```
 
-Options include `--dataset` (default `ragwise_ragas_testset`), `--run-name`, `--top-k`, `--limit`, `--concurrency`, and `--no-images`. The Ollama generator and judge model names, base URL, context length, and embedding device can be overridden with `OLLAMA_GENERATOR_MODEL`, `OLLAMA_JUDGE_MODEL`, `OLLAMA_BASE_URL`, `OLLAMA_NUM_CTX`, and `EMBED_DEVICE` (set `EMBED_DEVICE=cpu` when evaluating without CUDA).
+Options include `--dataset` (default `ragwise_ragas_testset`), `--run-name`, `--top-k`, `--limit`, `--concurrency`, and `--no-images`. The judge defaults to `minimax-m3.1-flash:cloud` through Ollama's local `/v1` endpoint. Set `JUDGE_MODEL`, `JUDGE_BASE_URL`, and `JUDGE_API_KEY` to use another OpenAI-compatible judge. Set `EMBED_DEVICE=cpu` when evaluating without CUDA.
 
 ### DeepEval conversational evaluation
 
@@ -311,8 +311,9 @@ uv run python -m app.deepeval.evaluate_deepeval --run-name baseline --top-k 5
 Useful options include `--dataset`, `--run-name`, `--limit`, `--concurrency`,
 `--max-user-turns`, `--top-k`, `--no-images`, `--model`, `--judge-model`,
 `--judge-host`, and `--no-trace`. The simulated-user model uses `OLLAMA_MODEL`
-and `OLLAMA_HOST` by default; the judge uses `JUDGE_MODEL` or
-`OLLAMA_JUDGE_MODEL`, and `JUDGE_OLLAMA_HOST` or `OLLAMA_HOST`.
+and `OLLAMA_HOST` by default. The judge defaults to `minimax-m3.1-flash:cloud`.
+Override the judge model with `--judge-model`, `JUDGE_MODEL`, or `OLLAMA_JUDGE_MODEL`.
+DeepEval reads the judge host from `JUDGE_OLLAMA_HOST` or `OLLAMA_HOST`.
 
 ### Semantic cache benchmark
 

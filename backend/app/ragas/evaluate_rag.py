@@ -64,7 +64,7 @@ log = logging.getLogger("evaluate_rag")
 # Judge: any OpenAI-compatible endpoint. Defaults to local Ollama's /v1.
 JUDGE_BASE_URL = os.environ.get("JUDGE_BASE_URL", "http://localhost:11434/v1")
 JUDGE_API_KEY = os.environ.get("JUDGE_API_KEY", "ollama")
-JUDGE_MODEL = os.environ.get("JUDGE_MODEL", "gemma4:31b-cloud")
+JUDGE_MODEL = os.environ.get("JUDGE_MODEL", "minimax-m3.1-flash:cloud")
 # Optional JSON, e.g. '{"reasoning_effort": "minimal"}' to keep thinking out of
 # the judge's answers on providers that inline it.
 JUDGE_EXTRA_BODY = json.loads(os.environ.get("JUDGE_EXTRA_BODY", "null"))
