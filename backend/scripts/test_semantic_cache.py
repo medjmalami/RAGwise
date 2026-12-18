@@ -313,9 +313,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(retrieve.call_count, 3)
         self.assertEqual(result["answer"], "Final [1] [2].")
         self.assertEqual([chunk["chunk_id"] for chunk in result["chunks"]], ["c1", "c2"])
-        self.assertEqual(
-            prompts[0][0].content, "You are RAGWise, an assistant for RAG research."
-        )
+        self.assertIn("only one retrieve call per reply", prompts[0][0].text)
         self.assertIn("Searches remaining: 2", prompts[1][-1].content)
         self.assertIn("Evidence", prompts[1][1].content)
         self.assertIn("More evidence", prompts[2][1].content)
@@ -327,7 +325,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
             tool_results = [message for message in prompt if isinstance(message, ToolMessage)]
             self.assertEqual(len(tool_results), len(expected_results))
             for tool_result, expected in zip(tool_results, expected_results):
-                self.assertTrue(tool_result.content.startswith(expected))
+                self.assertTrue(tool_result.text.startswith(expected))
         self.assertIn('"query":"broad query"', first_result)
         self.assertIn("Search returned passages [1]", first_result)
         self.assertIn('"query":"refined query","paper_id":"p1"', second_result)
