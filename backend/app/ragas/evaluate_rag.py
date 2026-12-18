@@ -13,6 +13,9 @@ dataset item it:
     2. scores the sample with 4 RAGAS metrics
     3. attaches the 4 scores to that item's trace / dataset run item
 
+Each run starts at most 10 graph invocations and 10 Cohere rerank requests
+per minute, including when evaluating items concurrently.
+
 Usage:
     python -m app.ragas.evaluate_rag --limit 1           # smoke test
     python -m app.ragas.evaluate_rag --run-name v1 --top-k 5
@@ -26,6 +29,7 @@ Requirements:
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import logging
 import math
@@ -134,11 +138,48 @@ def build_metrics(judge: ChatOpenAI) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Experiment task + evaluator
 # ---------------------------------------------------------------------------
+class RequestPacer:
+    """Space request starts at least six seconds apart."""
+
+    def __init__(self) -> None:
+        self._lock = asyncio.Lock()
+        self._next_start = 0.0
+
+    async def wait(self) -> None:
+        loop = asyncio.get_running_loop()
+        async with self._lock:
+            now = loop.time()
+            while now < self._next_start:
+                await asyncio.sleep(self._next_start - now)
+                now = loop.time()
+            self._next_start = now + 6
+
+
+class EvalCohereReranker(CohereReranker):
+    def __init__(self, api_key: str, model: str) -> None:
+        # Each paced rerank must correspond to at most one API request.
+        super().__init__(api_key=api_key, model=model, max_retries=0)
+        self._pacer = RequestPacer()
+
+    async def rerank(
+        self,
+        query: str,
+        chunks: list[dict],
+        top_n: int,
+        min_score: float | None = None,
+    ) -> list[dict]:
+        await self._pacer.wait()
+        return await super().rerank(query, chunks, top_n, min_score)
+
+
 def make_task(graph, top_k: int, use_images: bool):
+    pacer = RequestPacer()
+
     async def task(*, item, **kwargs) -> dict:
         """Run the RAG graph. Output carries the contexts so the evaluator can use them."""
         question = _field(item, "input")
         handler = CallbackHandler()
+        await pacer.wait()
         result = await graph.ainvoke(
             {
                 "query": question,
@@ -257,7 +298,7 @@ def main(args: argparse.Namespace) -> None:
         grpc_port=6334,
     )
     llms = build_llms()
-    reranker = CohereReranker(
+    reranker = EvalCohereReranker(
         api_key=settings.cohere_api_key,
         model=settings.cohere_rerank_model,
     )
