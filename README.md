@@ -287,4 +287,4 @@ The indexing pipeline is optional if you already have a populated Qdrant collect
 
 ## License
 
-TODO: No `LICENSE` file exists in this repository yet. The project license is not specified; choose and add a license before distributing.
+This project is licensed under the [MIT License](LICENSE).
