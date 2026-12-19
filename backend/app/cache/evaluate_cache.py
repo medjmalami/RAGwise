@@ -332,12 +332,12 @@ def run(args):
             run_evaluators=[summarize],
             max_concurrency=1,
             metadata={
-                "threshold": options.threshold,
-                "ttl_seconds": options.ttl_seconds,
-                "top_k": args.top_k,
+                "threshold": str(options.threshold),
+                "ttl_seconds": str(options.ttl_seconds),
+                "top_k": str(args.top_k),
                 "use_images": str(args.images),
                 "generator_model": settings.llm_model,
-                "rerank_interval_s": args.rerank_interval,
+                "rerank_interval_s": str(args.rerank_interval),
             },
         )
         print(result.format())
