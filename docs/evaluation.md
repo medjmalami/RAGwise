@@ -91,23 +91,32 @@ DeepEval reads the judge host from `JUDGE_OLLAMA_HOST` or `OLLAMA_HOST`. Set
 
 ## Evaluation results
 
-These RAGAS runs trace the pipeline's evolution on the same 100-question synthetic testset; every experiment completed 100 items with zero errors. Runs through `systemPrompt` used `gemma4:31b` for both the application and the judge. From `pre-agentic-baseline` onward, the application uses `deepseek-v4.1-flash:1017-cloud` and the judge uses `minimax-m3.1-flash:cloud`. The `systemPromptFollowingIt` run was a prompt test and is excluded.
+These RAGAS runs trace the pipeline's evolution on the same 100-question synthetic testset; every experiment completed 100 items with zero errors. The `systemPromptFollowingIt` run was a prompt test and is excluded. The runs are split below because the application model and judge changed together after `systemPrompt`; rows across the two tables are not directly comparable.
 
-| Run                            | Change                                   | Avg latency | Answer relevancy | Context precision | Context recall | Faithfulness |
-| ------------------------------ | ---------------------------------------- | ----------: | ---------------: | ----------------: | -------------: | -----------: |
-| `ragwise-ragas-eval`           | Naive hybrid dense+sparse RAG            |     1.6538s |             0.73 |              0.45 |           0.67 |         0.92 |
-| `reranking`                    | + Cohere rerank                          |     3.2212s |             0.71 |              0.60 |           0.72 |         0.96 |
-| `multimodal3`                  | + Real images                            |     3.5607s |             0.72 |              0.60 |           0.72 |         0.93 |
-| `systemPrompt`                 | + Updated system prompt                  |     3.8487s |             0.75 |              0.59 |           0.72 |         0.95 |
-| `pre-agentic-baseline`         | + DeepSeek v4.1 Flash and MiniMax judge  |     9.7591s |             0.59 |              0.79 |           0.71 |         0.95 |
-| `ragwise-agentic-baseline`     | + Agentic retrieval loop                 |     8.0744s |             0.56 |              0.77 |           0.71 |         0.95 |
-| `systemPromptFollowingIt-V2`   | + Revised agent prompt                   |     7.7666s |             0.73 |              0.73 |           0.75 |         0.96 |
+Runs through `systemPrompt`:
 
-Cohere reranking raised context precision by about 33%, context recall by about 7%, and faithfulness by about 4%, while answer relevancy moved from 0.73 to 0.71 and latency roughly doubled. The multimodal run added real images for 16 of 100 questions but changed little: parsing already supplies figure descriptions, and those descriptions were already part of the context, so passing the images themselves rarely changed the answer. The updated system prompt lifted answer relevancy to 0.75 without moving retrieval metrics much.
+| Run                   | Change                        | App model     | Judge         | Avg latency | Answer relevancy | Context precision | Context recall | Faithfulness |
+| --------------------- | ----------------------------- | ------------- | ------------- | ----------: | ---------------: | ----------------: | -------------: | -----------: |
+| `ragwise-ragas-eval`  | Naive hybrid dense+sparse RAG | `gemma4:31b`  | `gemma4:31b`  |       1.65s |             0.73 |              0.45 |           0.67 |         0.92 |
+| `reranking`           | + Cohere rerank               | `gemma4:31b`  | `gemma4:31b`  |       3.22s |             0.71 |              0.60 |           0.72 |         0.96 |
+| `multimodal3`         | + Real images                 | `gemma4:31b`  | `gemma4:31b`  |       3.56s |             0.72 |              0.60 |           0.72 |         0.93 |
+| `systemPrompt`        | + Updated system prompt       | `gemma4:31b`  | `gemma4:31b`  |       3.85s |             0.75 |              0.59 |           0.72 |         0.95 |
 
-The switch to the stronger application model and judge caused the largest apparent shift: answer relevancy fell to 0.59 and context precision rose to 0.79. The pipeline retrieved the same chunks as before; the change is largely judge behavior, since `gemma4:31b` scored retrieved chunks more strictly and answer relevancy is judge-dependent. Cross-model rows are therefore not directly comparable, and latency rose because the new models run through Ollama Cloud; the agentic rows also make more calls.
+From `pre-agentic-baseline` onward:
 
-The agentic pipeline then cut average latency from 9.76s to 8.07s but initially answered worse, which led to the revised system prompt: `systemPromptFollowingIt-V2` recovered answer relevancy to 0.73 while keeping context precision at 0.73, recall at 0.75, and faithfulness at 0.96, the best balance in the series.
+| Run                          | Change                                  | App model                       | Judge                        | Avg latency | Answer relevancy | Context precision | Context recall | Faithfulness |
+| ---------------------------- | --------------------------------------- | ------------------------------- | ---------------------------- | ----------: | ---------------: | ----------------: | -------------: | -----------: |
+| `pre-agentic-baseline`       | + DeepSeek v4.1 Flash and MiniMax judge | `deepseek-v4.1-flash:1017-cloud` | `minimax-m3.1-flash:cloud`  |       9.76s |             0.59 |              0.79 |           0.71 |         0.95 |
+| `ragwise-agentic-baseline`   | + Agentic retrieval loop                | `deepseek-v4.1-flash:1017-cloud` | `minimax-m3.1-flash:cloud`  |       8.07s |             0.56 |              0.77 |           0.71 |         0.95 |
+| `systemPromptFollowingIt-V2` | + Revised agent prompt                  | `deepseek-v4.1-flash:1017-cloud` | `minimax-m3.1-flash:cloud`  |       7.77s |             0.73 |              0.73 |           0.75 |         0.96 |
+
+Cohere reranking raised context precision from 0.45 to 0.60 (about 33%), context recall from 0.67 to 0.72 (about 7.5%), and faithfulness from 0.92 to 0.96 (about 4.3%), while answer relevancy moved from 0.73 to 0.71 and latency roughly doubled. The multimodal run added real images for 16 of 100 questions but changed little. One hypothesis is that parsing already supplies figure descriptions, and those descriptions were already part of the context, so passing the images themselves rarely changed the answer. The updated system prompt run raised answer relevancy from 0.72 to 0.75 without moving retrieval metrics much; whether the prompt change itself caused that increase is a hypothesis, since this is a single run.
+
+The switch to the stronger application model and judge coincided with the largest apparent shift: answer relevancy fell to 0.59 and context precision rose to 0.79. The pipeline likely retrieved the same chunks as before, and the change is likely largely judge behavior, since `gemma4:31b` may have scored retrieved chunks more strictly and answer relevancy is judge-dependent. However, the application model and judge changed in the same run, so this does not isolate the judge's effect from the application model's effect. Cross-model rows are therefore not directly comparable. Latency likely rose because the new models run through Ollama Cloud; the agentic rows also make more calls.
+
+TODO: run a controlled comparison that holds the application model fixed and swaps only the judge (or vice versa) to separate judge behavior from application-model behavior.
+
+The agentic pipeline then cut average latency from 9.76s to 8.07s but initially answered worse; a revised system prompt followed. `systemPromptFollowingIt-V2` recovered answer relevancy to 0.73 while keeping context precision at 0.73, recall at 0.75, and faithfulness at 0.96, with context recall the highest in the series and faithfulness tied with the reranking run. Whether the prompt revision caused the recovery is a hypothesis, since the comparison is a single run.
 
 These results come from single runs on a 100-question synthetic testset, so differences of a few points are within noise. The RAGAS results cover single-turn questions only; the DeepEval workflow above exercises multi-turn conversations. The current harness always applies Cohere reranking and skips items that hit rerank or image fallback, so the naive baseline row is historical rather than reproducible as-is.
 
