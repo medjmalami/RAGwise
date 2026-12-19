@@ -26,7 +26,7 @@ DEFAULT_CACHE_COLLECTION = "ragwise_cache"
 @dataclass(frozen=True)
 class CacheOptions:
     collection: str = DEFAULT_CACHE_COLLECTION
-    threshold: float = 0.92
+    threshold: float = 0.985
     ttl_seconds: int = 7 * 24 * 60 * 60
     timeout_seconds: float = 2.0
     corpus_version: str = "1"

@@ -5,4 +5,8 @@ docs
 !/docs/
 /docs/*
 !/docs/adr/
+!/docs/indexing.md
+!/docs/evaluation.md
+!/docs/semantic-cache.md
+!/docs/agents/
 exports/**/*.json

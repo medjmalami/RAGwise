@@ -187,7 +187,11 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         with patch("app.services.semantic_cache.time.time", return_value=100):
             await self.cache.write(VECTOR, "v1", state)
             self.assertIsNotNone(await self.cache.read(VECTOR, "v1", 5))
-            for similarity, expected in [(0.919, False), (0.921, True)]:
+            threshold = self.cache.options.threshold
+            for similarity, expected in [
+                (threshold - 0.001, False),
+                (threshold + 0.001, True),
+            ]:
                 vector = [similarity, math.sqrt(1 - similarity**2)] + [0.0] * 1022
                 self.assertEqual(
                     await self.cache.read(vector, "v1", 5) is not None, expected

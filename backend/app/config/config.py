@@ -7,7 +7,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     semantic_cache_enabled: bool = True
     semantic_cache_collection: str = "ragwise_cache"
-    semantic_cache_threshold: float = Field(default=0.92, ge=0, le=1)
+    semantic_cache_threshold: float = Field(default=0.985, ge=0, le=1)
     semantic_cache_ttl_seconds: int = Field(default=604800, gt=0)
     semantic_cache_timeout_seconds: float = Field(default=2.0, gt=0)
     semantic_cache_corpus_version: str = "1"
