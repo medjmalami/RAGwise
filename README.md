@@ -55,6 +55,20 @@ bun run dev -- --port 3001
 
 ## How it works
 
+### Corpus
+
+The local indexed snapshot contains:
+
+| Stage / storage                                               | Count   |
+| ------------------------------------------------------------- | -------: |
+| Metadata records in `backend/arxiv_rag_metadata.jsonl`        |   3,069 |
+| Papers with HTML available (`arxiv_rag_papers/html/*.html`)   |   2,873 |
+| Papers parsed successfully (`.md` and `.docling.json` present) |   2,869 |
+| Total chunks (`arxiv_rag_papers/chunks/*/*.chunks.jsonl`)     | 216,631 |
+| Points in the `ragwise_arxiv` Qdrant collection               | 216,631 |
+
+Of the 3,069 metadata records, 196 have no HTML on disk and are recorded in `html_failed.jsonl`. Four HTML files have no completed parsed output, and one parsed paper has an empty chunk file. TODO: confirm the metadata snapshot date; git history shows `backend/arxiv_rag_metadata.jsonl` was added in commit `d48cd17` on 2026-08-22, but that date is inferred from the commit, not recorded in the metadata file.
+
 ### Indexing RAG papers from arXiv
 
 ```text
