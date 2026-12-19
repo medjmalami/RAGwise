@@ -89,7 +89,7 @@ cp .env.example .env
 
 Set `DB_USER`, `DB_PASSWORD`, and `DB_NAME` for PostgreSQL. The root `.env` is read by Docker Compose.
 
-Create `backend/.env` from `backend/.env.example` and provide the backend settings below. The example file omits required `JWT_SECRET` and `OTEL_SERVICE_NAME`, so add them. The backend reads `.env` from its current working directory, so run backend commands from `backend/`.
+Create `backend/.env` from `backend/.env.example` and provide the backend settings below. The backend reads `.env` from its current working directory, so run backend commands from `backend/`.
 
 | Variable                                                          | Purpose                                                                                                             |
 | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
