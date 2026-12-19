@@ -34,3 +34,13 @@ Recent commits use concise imperative subjects, often with prefixes such as `fix
 ## Security & Configuration
 
 Keep secrets in `.env` files and never commit credentials, database contents, Qdrant storage, or generated indexing output. Review changes to authentication, cookies, CORS, and migrations carefully, and document any new environment variables in `README.md`.
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues (`medjmalami/RAGwise`), managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
