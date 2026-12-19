@@ -125,12 +125,12 @@ Configure these optional values in `backend/.env`:
 | -------------------------------- | --------------- | ---------------------------------------------- |
 | `SEMANTIC_CACHE_ENABLED`         | `true`          | Enable caching for the serving endpoint        |
 | `SEMANTIC_CACHE_COLLECTION`      | `ragwise_cache` | Separate Qdrant collection                     |
-| `SEMANTIC_CACHE_THRESHOLD`       | `0.92`          | Minimum dense cosine similarity                |
+| `SEMANTIC_CACHE_THRESHOLD`       | `0.985`         | Minimum dense cosine similarity                |
 | `SEMANTIC_CACHE_TTL_SECONDS`     | `604800`        | Seven-day expiry from write time               |
 | `SEMANTIC_CACHE_TIMEOUT_SECONDS` | `2`             | Cache I/O timeout, excluding embedding         |
 | `SEMANTIC_CACHE_CORPUS_VERSION`  | `1`             | Bump after reindexing or changing image assets |
 
-A benchmark sweep found that the `0.92` default produced both false hits and false misses. Raising the threshold to `0.985` removed the false hits at the cost of additional false misses, the preferred tradeoff for this application; see [Semantic cache results](#semantic-cache-results).
+A benchmark sweep found that a `0.92` threshold produced both false hits and false misses. Raising the threshold to `0.985` removed the false hits at the cost of additional false misses, the preferred tradeoff for this application; see [Semantic cache results](#semantic-cache-results).
 
 Model, prompt, reranker, image-mode, and retrieval-setting changes isolate cache
 entries automatically. Corpus changes require the explicit version bump above.
@@ -386,7 +386,7 @@ The DeepEval conversational evaluation has been run once, before the pipeline be
 
 ### Semantic cache results
 
-The cache benchmark was first run at the `0.92` cosine threshold. It produced both false hits (cases expected to miss but served from cache) and false misses (cases expected to hit but regenerated). Raising `SEMANTIC_CACHE_THRESHOLD` to `0.985` eliminated the false hits while leaving some false misses, which is the intended tradeoff: a false hit returns a cached answer for a different question and is worse for the application than a false miss, which only costs latency. The deployed configuration therefore uses `0.985`; the code default remains `0.92`.
+The cache benchmark was first run at the `0.92` cosine threshold. It produced both false hits (cases expected to miss but served from cache) and false misses (cases expected to hit but regenerated). Raising `SEMANTIC_CACHE_THRESHOLD` to `0.985` eliminated the false hits while leaving some false misses, which is the intended tradeoff: a false hit returns a cached answer for a different question and is worse for the application than a false miss, which only costs latency. The code default and deployed configuration therefore both use `0.985`.
 
 ## Development notes
 
