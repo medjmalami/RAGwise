@@ -1,0 +1,664 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Architecture review for RAGwise</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script type="module">
+      import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+      mermaid.initialize({
+        startOnLoad: true,
+        theme: "neutral",
+        securityLevel: "loose",
+        flowchart: { useMaxWidth: true, htmlLabels: true },
+        sequence: { useMaxWidth: true, actorMargin: 24, messageMargin: 22 },
+      });
+    </script>
+    <style>
+      .seam { stroke-dasharray: 4 4; }
+      .leak { stroke: #dc2626; }
+      .deep { background: linear-gradient(135deg, #0f172a, #1e293b); }
+      pre.mermaid { background: transparent; margin: 0; font-family: inherit; }
+      pre.mermaid svg { max-width: 100%; height: auto; }
+    </style>
+  </head>
+  <body class="bg-stone-50 text-slate-900 font-sans antialiased">
+    <main class="max-w-5xl mx-auto px-6 py-12 space-y-12">
+      <header class="space-y-5">
+        <div class="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-5">
+          <div>
+            <p class="text-[10px] uppercase tracking-[0.18em] text-slate-400 font-semibold">Architecture review</p>
+            <h1 class="font-serif text-4xl text-slate-900 mt-1">RAGwise</h1>
+          </div>
+          <p class="text-sm text-slate-500 font-mono">2026-12-25</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-slate-600">
+          <span class="inline-flex items-center gap-2"><span class="inline-block h-3 w-5 rounded-sm border border-slate-400 bg-white"></span>module</span>
+          <span class="inline-flex items-center gap-2"><svg width="28" height="8" aria-hidden="true"><line x1="0" y1="4" x2="28" y2="4" stroke="#64748b" stroke-width="2" stroke-dasharray="4 4"/></svg>seam</span>
+          <span class="inline-flex items-center gap-2"><svg width="28" height="10" aria-hidden="true"><line x1="0" y1="5" x2="21" y2="5" stroke="#dc2626" stroke-width="2"/><path d="M21 1 L28 5 L21 9 Z" fill="#dc2626"/></svg>leakage</span>
+          <span class="inline-flex items-center gap-2"><span class="inline-block h-3 w-5 rounded-sm border-2 border-slate-900 bg-slate-900"></span>deep module</span>
+        </div>
+      </header>
+
+      <section id="candidates" class="space-y-10">
+
+        <!-- Candidate 1 -->
+        <article id="candidate-1" class="rounded-2xl border border-slate-200 bg-white p-6 md:p-8 shadow-sm space-y-6">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="flex items-baseline gap-3">
+              <span class="font-mono text-xs text-slate-400">01</span>
+              <h2 class="font-serif text-2xl md:text-3xl text-slate-900">Let the RAG graph own the turn outcome</h2>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="rounded-full bg-emerald-100 text-emerald-800 px-2.5 py-1 text-xs font-semibold">Strong</span>
+              <span class="rounded-full border border-slate-200 bg-stone-50 text-slate-600 px-2.5 py-1 text-xs font-mono">in-process</span>
+            </div>
+          </div>
+
+          <div class="font-mono text-xs text-slate-500 flex flex-wrap gap-x-3 gap-y-1">
+            <span>backend/app/graph/rag_graph.py</span>
+            <span>backend/app/controllers/controller.py</span>
+            <span>backend/app/routes/routes.py</span>
+            <span>backend/scripts/test_semantic_cache.py</span>
+          </div>
+
+          <div class="grid md:grid-cols-2 gap-4">
+            <div class="rounded-xl border border-slate-200 bg-stone-50 p-3">
+              <div class="mb-2 text-[10px] uppercase tracking-wider text-rose-600 font-semibold">Before</div>
+              <div class="rounded-lg border border-slate-200 bg-white p-2 min-h-[320px] flex items-center justify-center overflow-hidden">
+                <pre class="mermaid text-xs">
+sequenceDiagram
+  participant C as controller.py
+  participant G as RAG graph
+  C->>G: astream(custom + updates)
+  G-->>C: updates: retrieve → chunks
+  G-->>C: updates: generate → answer, images_used
+  G-->>C: updates: read_cache → cache_status
+  Note over C: switches on node names,<br/>shapes sources, emits SSE
+                </pre>
+              </div>
+            </div>
+            <div class="rounded-xl border border-slate-200 bg-stone-50 p-3">
+              <div class="mb-2 text-[10px] uppercase tracking-wider text-emerald-700 font-semibold">After</div>
+              <div class="rounded-lg border border-slate-200 bg-white p-3 min-h-[320px] flex flex-col gap-3">
+                <div class="rounded-lg border-2 border-slate-900 bg-slate-900 text-white px-3 py-2">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-400">small interface</div>
+                  <div class="mt-1 text-xs font-medium">turn result + semantic stream events</div>
+                </div>
+                <div class="flex-1 rounded-lg border-2 border-slate-900 bg-white p-3">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">RAG graph · deep module</div>
+                  <div class="mt-3 grid grid-cols-2 gap-2 text-[11px] text-slate-400">
+                    <div class="rounded border border-dashed border-slate-300 p-2">retrieve</div>
+                    <div class="rounded border border-dashed border-slate-300 p-2">generate</div>
+                    <div class="rounded border border-dashed border-slate-300 p-2">read_cache / write_cache</div>
+                    <div class="rounded border border-dashed border-slate-300 p-2">source + image shaping</div>
+                  </div>
+                  <div class="mt-3 text-[10px] text-slate-400">answer boundaries · reset · cache-hit representation</div>
+                </div>
+                <div class="rounded border border-slate-300 bg-stone-100 px-3 py-2 text-[11px] text-slate-600">
+                  <span class="text-[10px] uppercase tracking-wider text-slate-500">controller</span> auth · persistence · SSE framing
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid md:grid-cols-2 gap-6">
+            <div>
+              <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Problem</div>
+              <p class="mt-1 text-sm leading-relaxed text-slate-700">The controller parses raw graph updates by node name, re-shapes sources and cited images in three places, and decides when a turn is finished.</p>
+            </div>
+            <div>
+              <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Solution</div>
+              <p class="mt-1 text-sm leading-relaxed text-slate-700">The graph exposes a turn result and semantic stream events; the controller keeps authentication, persistence, and SSE framing.</p>
+            </div>
+          </div>
+
+          <div>
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Wins</div>
+            <ul class="mt-2 grid sm:grid-cols-2 gap-x-6 gap-y-1.5 text-sm text-slate-700">
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Locality: graph owns turn policy</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Controller stops parsing node names</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> One interface for graph callers</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Source shaping happens once</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Tests use a fake turn stream</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> SSE tests cross one seam</li>
+            </ul>
+          </div>
+        </article>
+
+        <!-- Candidate 2 -->
+        <article id="candidate-2" class="rounded-2xl border border-slate-200 bg-white p-6 md:p-8 shadow-sm space-y-6">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="flex items-baseline gap-3">
+              <span class="font-mono text-xs text-slate-400">02</span>
+              <h2 class="font-serif text-2xl md:text-3xl text-slate-900">Make the semantic cache own its contract</h2>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="rounded-full bg-emerald-100 text-emerald-800 px-2.5 py-1 text-xs font-semibold">Strong</span>
+              <span class="rounded-full border border-slate-200 bg-stone-50 text-slate-600 px-2.5 py-1 text-xs font-mono">local-substitutable</span>
+            </div>
+          </div>
+
+          <div class="font-mono text-xs text-slate-500 flex flex-wrap gap-x-3 gap-y-1">
+            <span>backend/app/services/semantic_cache.py</span>
+            <span>backend/app/graph/rag_graph.py</span>
+            <span>backend/app/cache/evaluate_cache.py</span>
+            <span>backend/app/cache/upload_testset_langfuse.py</span>
+            <span>backend/scripts/test_semantic_cache.py</span>
+          </div>
+
+          <div class="grid md:grid-cols-2 gap-4">
+            <div class="rounded-xl border border-slate-200 bg-stone-50 p-3">
+              <div class="mb-2 text-[10px] uppercase tracking-wider text-rose-600 font-semibold">Before · shallow cache contract</div>
+              <div class="rounded-lg border border-slate-200 bg-white p-3 min-h-[320px] flex flex-col justify-between gap-2">
+                <div class="rounded-lg border-2 border-rose-300 bg-rose-50 p-3 flex-1">
+                  <div class="text-[10px] uppercase tracking-wider text-rose-700 font-semibold">interface surface today</div>
+                  <div class="mt-2 flex flex-wrap gap-1.5 text-[10px] font-mono text-rose-900">
+                    <span class="rounded bg-white/70 border border-rose-200 px-1.5 py-0.5">write_skip_reason</span>
+                    <span class="rounded bg-white/70 border border-rose-200 px-1.5 py-0.5">validate_payload</span>
+                    <span class="rounded bg-white/70 border border-rose-200 px-1.5 py-0.5">fingerprint</span>
+                    <span class="rounded bg-white/70 border border-rose-200 px-1.5 py-0.5">ensure_cache_collection</span>
+                    <span class="rounded bg-white/70 border border-rose-200 px-1.5 py-0.5">raw state keys</span>
+                    <span class="rounded bg-white/70 border border-rose-200 px-1.5 py-0.5">read · write · cleanup</span>
+                  </div>
+                  <div class="mt-3 text-[11px] text-rose-900/80">callers must know <span class="font-mono">retrieval_failed</span>, <span class="font-mono">rerank_fallback</span>, <span class="font-mono">image_fallback</span>, <span class="font-mono">chunks</span>, <span class="font-mono">answer</span></div>
+                </div>
+                <div class="rounded-lg border border-slate-300 bg-slate-100 px-3 py-2">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">implementation</div>
+                  <div class="text-[11px] text-slate-600">Qdrant read · write · cleanup</div>
+                </div>
+                <div class="rounded border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-800">
+                  Leakage: graph allowlist · benchmark conditions · uploader validation live outside the module.
+                </div>
+              </div>
+            </div>
+            <div class="rounded-xl border border-slate-200 bg-stone-50 p-3">
+              <div class="mb-2 text-[10px] uppercase tracking-wider text-emerald-700 font-semibold">After · deep cache module</div>
+              <div class="rounded-lg border border-slate-200 bg-white p-3 min-h-[320px] flex flex-col gap-2">
+                <div class="rounded-lg border-2 border-slate-900 bg-slate-900 text-white px-3 py-2">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-400">small interface</div>
+                  <div class="mt-1 text-xs font-medium">cache contract for turns and cache cases</div>
+                </div>
+                <div class="deep flex-1 rounded-lg border-2 border-slate-900 p-3 text-white">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">semantic cache · deep module</div>
+                  <div class="mt-3 flex flex-wrap gap-1.5 text-[10px]">
+                    <span class="rounded border border-slate-600 bg-slate-800 px-2 py-1">write eligibility</span>
+                    <span class="rounded border border-slate-600 bg-slate-800 px-2 py-1">cacheability</span>
+                    <span class="rounded border border-slate-600 bg-slate-800 px-2 py-1">version derivation</span>
+                    <span class="rounded border border-slate-600 bg-slate-800 px-2 py-1">payload validation</span>
+                    <span class="rounded border border-slate-600 bg-slate-800 px-2 py-1">cache-case vocabulary</span>
+                    <span class="rounded border border-slate-600 bg-slate-800 px-2 py-1">Qdrant storage</span>
+                  </div>
+                  <div class="mt-3 text-[10px] text-slate-400">benchmark uses injected store, clock, and retriever seams — no monkeypatching.</div>
+                </div>
+                <div class="rounded border border-slate-300 bg-stone-100 px-3 py-2 text-[11px] text-slate-600">
+                  graph routes first question → cache; follow-up question bypasses — routing stays in the graph.
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid md:grid-cols-2 gap-6">
+            <div>
+              <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Problem</div>
+              <p class="mt-1 text-sm leading-relaxed text-slate-700">Cacheability, write eligibility, payload meaning, and cache-case conditions sit as loose helpers and raw graph-state keys, so the graph, benchmark, and uploader each maintain their own version.</p>
+            </div>
+            <div>
+              <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Solution</div>
+              <p class="mt-1 text-sm leading-relaxed text-slate-700">One cache module owns cacheability, version derivation, stored payload validation, and the cache-case vocabulary; routing stays in the graph and the benchmark injects real seams instead of patching module globals.</p>
+            </div>
+          </div>
+
+          <div>
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Wins</div>
+            <ul class="mt-2 grid sm:grid-cols-2 gap-x-6 gap-y-1.5 text-sm text-slate-700">
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Cacheability has one home</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Raw graph-state keys stop leaking</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Cache version derived in one place</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Benchmark stops patching globals</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Uploader shares condition vocabulary</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Cache cases test through the interface</li>
+            </ul>
+          </div>
+
+          <div class="rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-600">
+            <span class="font-semibold text-slate-700">ADR-0001:</span> cache routing stays in the graph; this deepens the cache contract the graph calls.
+          </div>
+        </article>
+
+        <!-- Candidate 3 -->
+        <article id="candidate-3" class="rounded-2xl border border-slate-200 bg-white p-6 md:p-8 shadow-sm space-y-6">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="flex items-baseline gap-3">
+              <span class="font-mono text-xs text-slate-400">03</span>
+              <h2 class="font-serif text-2xl md:text-3xl text-slate-900">One Langfuse dataset module for check, upload, cleanup</h2>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="rounded-full bg-amber-100 text-amber-800 px-2.5 py-1 text-xs font-semibold">Worth exploring</span>
+              <span class="rounded-full border border-slate-200 bg-stone-50 text-slate-600 px-2.5 py-1 text-xs font-mono">mock</span>
+            </div>
+          </div>
+
+          <div class="font-mono text-xs text-slate-500 flex flex-wrap gap-x-3 gap-y-1">
+            <span>backend/app/ragas/check_testset_langfuse.py</span>
+            <span>backend/app/ragas/upload_testset_langfuse.py</span>
+            <span>backend/app/ragas/cleanup_run.py</span>
+            <span>backend/app/ragas/cleanup_runs.py</span>
+            <span>backend/app/deepeval/check_goldens_langfuse.py</span>
+            <span>backend/app/deepeval/upload_goldens_langfuse.py</span>
+            <span>backend/app/cache/upload_testset_langfuse.py</span>
+          </div>
+
+          <div class="grid md:grid-cols-2 gap-4">
+            <div class="rounded-xl border border-slate-200 bg-stone-50 p-3">
+              <div class="mb-2 text-[10px] uppercase tracking-wider text-rose-600 font-semibold">Before · seven scripts, five duplicate stacks</div>
+              <div class="rounded-lg border border-slate-200 bg-white p-3 min-h-[320px] flex flex-col gap-3">
+                <div class="flex flex-wrap gap-1.5 text-[10px] font-mono text-slate-500">
+                  <span class="rounded border border-slate-200 px-1.5 py-0.5">ragas check</span>
+                  <span class="rounded border border-slate-200 px-1.5 py-0.5">ragas upload</span>
+                  <span class="rounded border border-slate-200 px-1.5 py-0.5">ragas cleanup ×2</span>
+                  <span class="rounded border border-slate-200 px-1.5 py-0.5">deepeval check</span>
+                  <span class="rounded border border-slate-200 px-1.5 py-0.5">deepeval upload</span>
+                  <span class="rounded border border-slate-200 px-1.5 py-0.5">cache upload</span>
+                </div>
+                <div class="grid grid-cols-2 gap-2 text-[11px]">
+                  <div class="rounded-lg border border-rose-200 bg-rose-50 p-2 text-rose-900">client setup <span class="float-right font-mono font-semibold">×4</span></div>
+                  <div class="rounded-lg border border-rose-200 bg-rose-50 p-2 text-rose-900">json_safe <span class="float-right font-mono font-semibold">×2</span></div>
+                  <div class="rounded-lg border border-rose-200 bg-rose-50 p-2 text-rose-900">CSV NaN cleanup <span class="float-right font-mono font-semibold">×2</span></div>
+                  <div class="rounded-lg border border-rose-200 bg-rose-50 p-2 text-rose-900">item upsert <span class="float-right font-mono font-semibold">×2</span><div class="mt-1 text-[10px] text-rose-700">no stable item ID → duplicates on re-upload</div></div>
+                  <div class="rounded-lg border border-rose-200 bg-rose-50 p-2 text-rose-900">cleanup pagination <span class="float-right font-mono font-semibold">×2</span></div>
+                  <div class="rounded-lg border border-rose-200 bg-rose-50 p-2 text-rose-900">preflight verdicts <span class="float-right font-mono font-semibold">×2</span></div>
+                </div>
+              </div>
+            </div>
+            <div class="rounded-xl border border-slate-200 bg-stone-50 p-3">
+              <div class="mb-2 text-[10px] uppercase tracking-wider text-emerald-700 font-semibold">After · one dataset module</div>
+              <div class="rounded-lg border border-slate-200 bg-white p-3 min-h-[320px] flex flex-col gap-3">
+                <div class="flex flex-wrap gap-1.5 text-[10px] font-mono text-slate-500">
+                  <span class="rounded border border-slate-200 px-1.5 py-0.5">ragas check</span>
+                  <span class="rounded border border-slate-200 px-1.5 py-0.5">ragas upload</span>
+                  <span class="rounded border border-slate-200 px-1.5 py-0.5">ragas cleanup</span>
+                  <span class="rounded border border-slate-200 px-1.5 py-0.5">deepeval check</span>
+                  <span class="rounded border border-slate-200 px-1.5 py-0.5">deepeval upload</span>
+                  <span class="rounded border border-slate-200 px-1.5 py-0.5">cache upload</span>
+                </div>
+                <div class="text-center text-slate-400 text-xs leading-none">↓</div>
+                <div class="rounded-lg border-2 border-slate-900 bg-slate-900 text-white px-3 py-2">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-400">small interface</div>
+                  <div class="mt-1 text-xs font-medium">check · upload · cleanup a dataset</div>
+                </div>
+                <div class="deep flex-1 rounded-lg border-2 border-slate-900 p-3 text-white">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Langfuse dataset · deep module</div>
+                  <div class="mt-2 flex flex-wrap gap-1.5 text-[10px]">
+                    <span class="rounded border border-slate-600 bg-slate-800 px-2 py-1">normalization</span>
+                    <span class="rounded border border-slate-600 bg-slate-800 px-2 py-1">stable item identity</span>
+                    <span class="rounded border border-slate-600 bg-slate-800 px-2 py-1">idempotent upsert</span>
+                    <span class="rounded border border-slate-600 bg-slate-800 px-2 py-1">preflight verdicts</span>
+                    <span class="rounded border border-slate-600 bg-slate-800 px-2 py-1">cleanup pagination</span>
+                  </div>
+                </div>
+                <div class="border-t-2 border-dashed border-slate-300 pt-2">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-400 text-center mb-1">seam</div>
+                  <div class="grid grid-cols-2 gap-2 text-[10px]">
+                    <div class="rounded border border-slate-300 bg-stone-100 p-2 text-center text-slate-600">Langfuse adapter<br/><span class="text-slate-400">production</span></div>
+                    <div class="rounded border border-dashed border-slate-400 bg-white p-2 text-center text-slate-600">in-memory adapter<br/><span class="text-slate-400">tests</span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid md:grid-cols-2 gap-6">
+            <div>
+              <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Problem</div>
+              <p class="mt-1 text-sm leading-relaxed text-slate-700">Preflight, CSV normalization, item upload, and cleanup are rebuilt across seven scripts; two uploaders omit stable item identity and duplicate items on re-upload.</p>
+            </div>
+            <div>
+              <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Solution</div>
+              <p class="mt-1 text-sm leading-relaxed text-slate-700">One dataset module hides Langfuse quirks, stable item identity, upload validation, and cleanup pagination behind a small interface; RAGAS, DeepEval, and cache entry points call it.</p>
+            </div>
+          </div>
+
+          <div>
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Wins</div>
+            <ul class="mt-2 grid sm:grid-cols-2 gap-x-6 gap-y-1.5 text-sm text-slate-700">
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Stable dataset item IDs everywhere</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> json_safe and NaN handling once</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Preflight verdicts shared</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Cleanup pagination owned once</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Tests use a mock adapter</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Entry points shrink to calls</li>
+            </ul>
+          </div>
+        </article>
+
+        <!-- Candidate 4 -->
+        <article id="candidate-4" class="rounded-2xl border border-slate-200 bg-white p-6 md:p-8 shadow-sm space-y-6">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="flex items-baseline gap-3">
+              <span class="font-mono text-xs text-slate-400">04</span>
+              <h2 class="font-serif text-2xl md:text-3xl text-slate-900">Assemble corpus storage and pacing once</h2>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="rounded-full bg-amber-100 text-amber-800 px-2.5 py-1 text-xs font-semibold">Worth exploring</span>
+              <span class="rounded-full border border-slate-200 bg-stone-50 text-slate-600 px-2.5 py-1 text-xs font-mono">local-substitutable</span>
+            </div>
+          </div>
+
+          <div class="font-mono text-xs text-slate-500 flex flex-wrap gap-x-3 gap-y-1">
+            <span>backend/app/main.py</span>
+            <span>backend/app/config/config.py</span>
+            <span>backend/app/services/retrieve_from_qdrant.py</span>
+            <span>backend/app/services/semantic_cache.py</span>
+            <span>backend/indexing/embeder.py</span>
+            <span>backend/scripts/init_qdrant.py</span>
+            <span>backend/app/ragas/evaluate_rag.py</span>
+            <span>backend/app/deepeval/evaluate_deepeval.py</span>
+            <span>backend/app/cache/evaluate_cache.py</span>
+            <span>backend/app/ragas/generate_knowledge_graph.py</span>
+          </div>
+
+          <div class="grid md:grid-cols-2 gap-4">
+            <div class="rounded-xl border border-slate-200 bg-stone-50 p-3">
+              <div class="mb-2 text-[10px] uppercase tracking-wider text-rose-600 font-semibold">Before · concerns scattered across callers</div>
+              <div class="rounded-lg border border-slate-200 bg-white p-3 min-h-[320px] flex flex-col gap-2.5">
+                <div>
+                  <div class="text-[9px] uppercase tracking-wider text-slate-400 font-semibold mb-1">Qdrant transport</div>
+                  <div class="flex flex-wrap gap-1 text-[10px] font-mono">
+                    <span class="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-rose-800">main.py</span>
+                    <span class="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-rose-800">retrieve_from_qdrant</span>
+                    <span class="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-rose-800">ragas</span>
+                    <span class="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-rose-800">deepeval</span>
+                    <span class="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-rose-800">evaluate_cache</span>
+                    <span class="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-rose-800">knowledge_graph</span>
+                  </div>
+                </div>
+                <div>
+                  <div class="text-[9px] uppercase tracking-wider text-slate-400 font-semibold mb-1">Collection schema</div>
+                  <div class="flex flex-wrap gap-1 text-[10px] font-mono">
+                    <span class="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-rose-800">indexing/embeder.py</span>
+                    <span class="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-rose-800">scripts/init_qdrant.py</span>
+                    <span class="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-rose-800">semantic_cache.py</span>
+                  </div>
+                </div>
+                <div>
+                  <div class="text-[9px] uppercase tracking-wider text-slate-400 font-semibold mb-1">Dense dimension</div>
+                  <div class="flex flex-wrap gap-1 text-[10px] font-mono">
+                    <span class="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-rose-800">DENSE_DIM = 1024</span>
+                    <span class="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-rose-800">restated ×3</span>
+                  </div>
+                </div>
+                <div>
+                  <div class="text-[9px] uppercase tracking-wider text-slate-400 font-semibold mb-1">Rerank pacing</div>
+                  <div class="flex flex-wrap gap-1 text-[10px] font-mono">
+                    <span class="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-rose-800">ragas · 6s</span>
+                    <span class="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-rose-800">deepeval · 6.1s</span>
+                    <span class="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-rose-800">cache · 6.1s</span>
+                  </div>
+                </div>
+                <div class="mt-auto rounded border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-800">
+                  QDRANT_URL and QDRANT_API_KEY read directly from the environment in several places, absent from config.
+                </div>
+              </div>
+            </div>
+            <div class="rounded-xl border border-slate-200 bg-stone-50 p-3">
+              <div class="mb-2 text-[10px] uppercase tracking-wider text-emerald-700 font-semibold">After · one deep corpus-store module</div>
+              <div class="rounded-lg border border-slate-200 bg-white p-3 min-h-[320px] flex flex-col gap-3">
+                <div class="grid grid-cols-4 gap-1.5 text-[10px] font-mono text-slate-500">
+                  <div class="rounded border border-slate-200 bg-stone-50 px-1.5 py-1 text-center">app</div>
+                  <div class="rounded border border-slate-200 bg-stone-50 px-1.5 py-1 text-center">indexing</div>
+                  <div class="rounded border border-slate-200 bg-stone-50 px-1.5 py-1 text-center">scripts</div>
+                  <div class="rounded border border-slate-200 bg-stone-50 px-1.5 py-1 text-center">evaluation</div>
+                </div>
+                <div class="text-center text-slate-400 text-xs leading-none">↓ ↓ ↓ ↓</div>
+                <div class="rounded-lg border-2 border-slate-900 bg-slate-900 text-white px-3 py-2">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-400">small interface</div>
+                  <div class="mt-1 text-xs font-medium">corpus store · provision · pace reranking</div>
+                </div>
+                <div class="deep flex-1 rounded-lg border-2 border-slate-900 p-3 text-white">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">corpus store · deep module</div>
+                  <div class="mt-2 grid grid-cols-2 gap-2 text-[10px]">
+                    <div class="rounded border border-slate-600 bg-slate-800 px-2 py-1.5">collection + vector schema</div>
+                    <div class="rounded border border-slate-600 bg-slate-800 px-2 py-1.5">transport configuration</div>
+                    <div class="rounded border border-slate-600 bg-slate-800 px-2 py-1.5">provisioning</div>
+                    <div class="rounded border border-slate-600 bg-slate-800 px-2 py-1.5">rerank pacing policy</div>
+                  </div>
+                  <div class="mt-2 text-[10px] text-slate-400">one dense dimension · one env read · one schema check</div>
+                </div>
+                <div class="rounded border border-slate-300 bg-stone-100 px-3 py-2 text-[11px] text-slate-600">
+                  Tests swap a local store adapter; production keeps Qdrant.
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid md:grid-cols-2 gap-6">
+            <div>
+              <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Problem</div>
+              <p class="mt-1 text-sm leading-relaxed text-slate-700">Qdrant transport, collection schema, dense dimension, and reranker pacing are re-implemented across app startup, indexing, provisioning, and evaluation with drifting defaults.</p>
+            </div>
+            <div>
+              <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Solution</div>
+              <p class="mt-1 text-sm leading-relaxed text-slate-700">One corpus-store module owns collection schema, client transport, provisioning, and pacing policy; app, indexing scripts, and evaluation runners consume the same interface.</p>
+            </div>
+          </div>
+
+          <div>
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Wins</div>
+            <ul class="mt-2 grid sm:grid-cols-2 gap-x-6 gap-y-1.5 text-sm text-slate-700">
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> One schema, one dense dimension</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Environment config read once</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Pacing drift disappears</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Provisioning and indexing agree</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Evaluation uses the same store</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Locality: changes land in one module</li>
+            </ul>
+          </div>
+        </article>
+
+        <!-- Candidate 5 -->
+        <article id="candidate-5" class="rounded-2xl border border-slate-200 bg-white p-6 md:p-8 shadow-sm space-y-6">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="flex items-baseline gap-3">
+              <span class="font-mono text-xs text-slate-400">05</span>
+              <h2 class="font-serif text-2xl md:text-3xl text-slate-900">Own figures as corpus assets</h2>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="rounded-full bg-amber-100 text-amber-800 px-2.5 py-1 text-xs font-semibold">Worth exploring</span>
+              <span class="rounded-full border border-slate-200 bg-stone-50 text-slate-600 px-2.5 py-1 text-xs font-mono">local-substitutable</span>
+            </div>
+          </div>
+
+          <div class="font-mono text-xs text-slate-500 flex flex-wrap gap-x-3 gap-y-1">
+            <span>backend/app/services/vision_llm.py</span>
+            <span>backend/app/conversations/routes/conversation_routes.py</span>
+            <span>backend/app/services/semantic_cache.py</span>
+            <span>backend/app/graph/rag_graph.py</span>
+            <span>backend/indexing/preprocess.py</span>
+            <span>backend/indexing/ingestion.py</span>
+            <span>backend/scripts/test_source_images.py</span>
+          </div>
+
+          <div class="grid md:grid-cols-2 gap-4">
+            <div class="rounded-xl border border-slate-200 bg-stone-50 p-3">
+              <div class="mb-2 text-[10px] uppercase tracking-wider text-rose-600 font-semibold">Before · filesystem rules leak across the seam</div>
+              <div class="rounded-lg border border-slate-200 bg-white p-2 min-h-[320px] flex items-center justify-center overflow-hidden">
+                <pre class="mermaid text-xs">
+flowchart LR
+  LLM["PathImageChatOpenAI<br/>holds images_root"] -.leak.-> R["conversation_routes"]
+  SC["semantic_cache.validate_payload"] -.leak.-> T["filesystem rules"]
+  RG["rag_graph._collect_images"] -.leak.-> T
+  IDX["indexing preprocess/ingestion"] -.leak.-> T
+  R -.leak.-> T
+  classDef bad fill:#fff1f2,stroke:#dc2626,color:#9f1239,stroke-width:2px;
+  class LLM,R,SC,RG,IDX,T bad
+                </pre>
+              </div>
+            </div>
+            <div class="rounded-xl border border-slate-200 bg-stone-50 p-3">
+              <div class="mb-2 text-[10px] uppercase tracking-wider text-emerald-700 font-semibold">After · one owner for figure assets</div>
+              <div class="rounded-lg border border-slate-200 bg-white p-3 min-h-[320px] flex flex-col gap-2">
+                <div class="grid grid-cols-5 gap-1 text-[9px] font-mono text-slate-500 text-center">
+                  <div class="rounded border border-slate-200 bg-stone-50 py-1">LLM adapter</div>
+                  <div class="rounded border border-slate-200 bg-stone-50 py-1">route</div>
+                  <div class="rounded border border-slate-200 bg-stone-50 py-1">cache</div>
+                  <div class="rounded border border-slate-200 bg-stone-50 py-1">graph</div>
+                  <div class="rounded border border-slate-200 bg-stone-50 py-1">indexing</div>
+                </div>
+                <div class="text-center text-slate-400 text-xs leading-none">↓ ↓ ↓ ↓ ↓</div>
+                <div class="rounded-lg border-2 border-slate-900 bg-slate-900 text-white px-3 py-2">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-400">small interface</div>
+                  <div class="mt-1 text-xs font-medium">figure assets for serving, evidence, and cache</div>
+                </div>
+                <div class="deep flex-1 rounded-lg border-2 border-slate-900 p-3 text-white">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">corpus figures · deep module</div>
+                  <div class="mt-2 grid grid-cols-2 gap-1.5 text-[9px]">
+                    <div class="rounded border border-slate-600 bg-slate-800 px-2 py-1">path containment</div>
+                    <div class="rounded border border-slate-600 bg-slate-800 px-2 py-1">allowed types</div>
+                    <div class="rounded border border-slate-600 bg-slate-800 px-2 py-1">missing-figure rules</div>
+                    <div class="rounded border border-slate-600 bg-slate-800 px-2 py-1">HTTP serving</div>
+                    <div class="rounded border border-slate-600 bg-slate-800 px-2 py-1">model attachment</div>
+                    <div class="rounded border border-slate-600 bg-slate-800 px-2 py-1">cache reference validation</div>
+                  </div>
+                </div>
+                <div class="rounded border border-slate-300 bg-stone-100 px-3 py-1.5 text-[10px] text-slate-600">
+                  graph keeps image-budget policy; figures module owns filesystem truth.
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid md:grid-cols-2 gap-6">
+            <div>
+              <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Problem</div>
+              <p class="mt-1 text-sm leading-relaxed text-slate-700">The image root leaks through the LLM adapter, while path containment, allowed types, missing-figure rules, and message references are rediscovered at five call sites.</p>
+            </div>
+            <div>
+              <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Solution</div>
+              <p class="mt-1 text-sm leading-relaxed text-slate-700">One corpus-assets module owns where figures live, path safety, allowed types, serving, model attachment, and cache validation; the graph keeps only image-budget policy.</p>
+            </div>
+          </div>
+
+          <div>
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Wins</div>
+            <ul class="mt-2 grid sm:grid-cols-2 gap-x-6 gap-y-1.5 text-sm text-slate-700">
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Path safety in one module</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Image root leaves the LLM adapter</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Missing figures have one rule</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Serving and indexing agree on types</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Cache restore shares validation</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Security seam directly testable</li>
+            </ul>
+          </div>
+        </article>
+
+        <!-- Candidate 6 -->
+        <article id="candidate-6" class="rounded-2xl border border-slate-200 bg-white p-6 md:p-8 shadow-sm space-y-6">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="flex items-baseline gap-3">
+              <span class="font-mono text-xs text-slate-400">06</span>
+              <h2 class="font-serif text-2xl md:text-3xl text-slate-900">Give the chat page a conversation-turn module</h2>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="rounded-full bg-amber-100 text-amber-800 px-2.5 py-1 text-xs font-semibold">Worth exploring</span>
+              <span class="rounded-full border border-slate-200 bg-stone-50 text-slate-600 px-2.5 py-1 text-xs font-mono">in-process</span>
+            </div>
+          </div>
+
+          <div class="font-mono text-xs text-slate-500 flex flex-wrap gap-x-3 gap-y-1">
+            <span>frontend/app/chat-page.tsx</span>
+            <span>frontend/lib/api.ts</span>
+            <span>frontend/components/sources-panel.tsx</span>
+            <span>frontend/lib/citations.ts</span>
+          </div>
+
+          <div class="grid md:grid-cols-2 gap-4">
+            <div class="rounded-xl border border-slate-200 bg-stone-50 p-3">
+              <div class="mb-2 text-[10px] uppercase tracking-wider text-rose-600 font-semibold">Before · page module owns the turn graph</div>
+              <div class="rounded-lg border border-slate-200 bg-white p-3 min-h-[320px] flex flex-col gap-2">
+                <div class="flex-1 rounded-lg border-2 border-rose-300 bg-rose-50/60 p-3">
+                  <div class="text-[10px] uppercase tracking-wider text-rose-700 font-semibold">chat-page.tsx</div>
+                  <div class="mt-2 grid grid-cols-2 gap-1.5 text-[10px]">
+                    <div class="rounded border border-rose-200 bg-white px-2 py-1">title event</div>
+                    <div class="rounded border border-rose-200 bg-white px-2 py-1">sources event</div>
+                    <div class="rounded border border-rose-200 bg-white px-2 py-1">token event</div>
+                    <div class="rounded border border-rose-200 bg-white px-2 py-1">reset event</div>
+                    <div class="rounded border border-rose-200 bg-white px-2 py-1">done event</div>
+                    <div class="rounded border border-rose-200 bg-white px-2 py-1">error event</div>
+                  </div>
+                  <div class="mt-2 rounded border border-rose-300 bg-white px-2 py-1.5 text-[10px] text-rose-800">
+                    map <span class="font-mono">sourceFromApi</span> × 4 sites
+                    <div class="mt-1 font-mono text-[9px] text-rose-600">id: index + 1 → identity shifts on re-map</div>
+                  </div>
+                  <div class="mt-2 rounded border border-rose-200 bg-white px-2 py-1.5 text-[10px] text-rose-800">
+                    optimistic pending ID → saved ID · rollback on error
+                  </div>
+                </div>
+                <div class="rounded border border-dashed border-rose-300 bg-white px-3 py-1.5 text-[10px] text-rose-800 text-center">
+                  sources-panel.tsx imports <span class="font-mono">Source</span> from the page
+                </div>
+              </div>
+            </div>
+            <div class="rounded-xl border border-slate-200 bg-stone-50 p-3">
+              <div class="mb-2 text-[10px] uppercase tracking-wider text-emerald-700 font-semibold">After · call graph collapses into one module</div>
+              <div class="rounded-lg border border-slate-200 bg-white p-3 min-h-[320px] flex flex-col gap-2">
+                <div class="rounded-lg border-2 border-slate-900 bg-slate-900 text-white px-3 py-2">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-400">small interface</div>
+                  <div class="mt-1 text-xs font-medium">stream events in · turn snapshot out</div>
+                </div>
+                <div class="deep flex-1 rounded-lg border-2 border-slate-900 p-3 text-white">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">conversation turn · deep module</div>
+                  <div class="mt-2 grid grid-cols-2 gap-1.5 text-[9px] text-slate-300">
+                    <div class="rounded border border-slate-600 bg-slate-800 px-2 py-1">event reconciliation</div>
+                    <div class="rounded border border-slate-600 bg-slate-800 px-2 py-1">source normalization</div>
+                    <div class="rounded border border-slate-600 bg-slate-800 px-2 py-1">stable source identity</div>
+                    <div class="rounded border border-slate-600 bg-slate-800 px-2 py-1">pending → saved ID</div>
+                    <div class="rounded border border-slate-600 bg-slate-800 px-2 py-1">rollback on error</div>
+                    <div class="rounded border border-slate-600 bg-slate-800 px-2 py-1">conversation payloads</div>
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 gap-2 text-[10px]">
+                  <div class="rounded border border-slate-300 bg-stone-100 px-2 py-1.5 text-center text-slate-600">chat page<br/><span class="text-slate-400">render snapshot</span></div>
+                  <div class="rounded border border-slate-300 bg-stone-100 px-2 py-1.5 text-center text-slate-600">sources panel<br/><span class="text-slate-400">imports Source here</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid md:grid-cols-2 gap-6">
+            <div>
+              <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Problem</div>
+              <p class="mt-1 text-sm leading-relaxed text-slate-700">The page module owns stream reconciliation and source normalization, assigns source identity from array position at four mapping sites, and exports the Source type to the source panel.</p>
+            </div>
+            <div>
+              <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Solution</div>
+              <p class="mt-1 text-sm leading-relaxed text-slate-700">A conversation-turn module consumes stream events and stored conversation payloads, owns source identity and turn state, and hands the page a snapshot to render.</p>
+            </div>
+          </div>
+
+          <div>
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Wins</div>
+            <ul class="mt-2 grid sm:grid-cols-2 gap-x-6 gap-y-1.5 text-sm text-slate-700">
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Turn state testable without browser</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Source IDs stay stable</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Four mapping sites become one</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Page stops owning stream rules</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> Source type leaves the page</li>
+              <li class="flex gap-2"><span class="text-emerald-600">→</span> One event interface for chat</li>
+            </ul>
+          </div>
+        </article>
+      </section>
+
+      <section id="top-recommendation">
+        <div class="rounded-2xl border-2 border-slate-900 bg-slate-900 text-white p-7 md:p-8 shadow-sm">
+          <div class="text-[10px] uppercase tracking-[0.18em] text-slate-400 font-semibold">Top recommendation</div>
+          <h2 class="font-serif text-2xl md:text-3xl mt-2">Make the semantic cache own its contract</h2>
+          <p class="mt-3 text-sm leading-relaxed text-slate-300 max-w-3xl">The semantic cache is the repo's hottest area, its contract leaks raw graph-state keys into the graph, benchmark, and uploader, and deepening it gives leverage across first-question caching and every cache case while respecting ADR-0001.</p>
+          <a href="#candidate-2" class="inline-flex items-center gap-2 mt-4 text-sm font-medium text-emerald-300 hover:text-emerald-200 underline underline-offset-4">Jump to candidate 02 →</a>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>
