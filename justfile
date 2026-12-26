@@ -18,6 +18,11 @@ _install-frontend:
 # Install backend and frontend dependencies
 install: _install-backend _install-frontend
 
+# Install dependencies only when the environment is missing
+_ensure-deps:
+    @if [ ! -d backend/.venv ]; then echo "Backend .venv missing; running uv sync"; (cd backend && uv sync); fi
+    @if [ ! -d frontend/node_modules ]; then echo "Frontend node_modules missing; running bun install"; (cd frontend && bun install); fi
+
 # Start PostgreSQL and Qdrant containers
 up:
     docker compose up -d --wait postgres qdrant
@@ -31,15 +36,15 @@ migrate: up
     cd backend && uv run alembic upgrade head
 
 # Run the FastAPI backend on port 8000
-backend: _install-backend migrate
+backend: _ensure-deps migrate
     cd backend && uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 # Run the Next.js frontend on port 3001
-frontend: _install-frontend
+frontend: _ensure-deps
     cd frontend && bun run dev -- --port 3001
 
 # Start containers, backend, and frontend together (Ctrl-C stops them)
-dev: install migrate
+dev: _ensure-deps migrate
     #!/usr/bin/env bash
     set -euo pipefail
 
