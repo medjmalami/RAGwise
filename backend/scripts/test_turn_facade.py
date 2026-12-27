@@ -207,6 +207,59 @@ class TurnContractTests(unittest.TestCase):
         self.assertEqual(reset.name, "reset")
         self.assertEqual(reset.data, {})
 
+    def test_turn_result_derives_ordered_image_references(self):
+        result = TurnResult(
+            answer="Answer",
+            sources=[
+                Source(
+                    chunk_id="c1",
+                    paper_id="p1",
+                    images=[
+                        SourceImage(path="p1/fig1.png", n=1),
+                        SourceImage(path="p1/fig2.png", n=2),
+                    ],
+                ),
+                Source(chunk_id="c2", paper_id="p2"),
+                Source(
+                    chunk_id="c3",
+                    paper_id="p3",
+                    images=[SourceImage(path="p3/fig3.png", n=3)],
+                ),
+            ],
+            cache_outcome=CacheOutcome(status="miss"),
+        )
+
+        self.assertEqual(
+            result.image_references,
+            [
+                {
+                    "n": 1,
+                    "chunk_id": "c1",
+                    "paper_id": "p1",
+                    "path": "p1/fig1.png",
+                },
+                {
+                    "n": 2,
+                    "chunk_id": "c1",
+                    "paper_id": "p1",
+                    "path": "p1/fig2.png",
+                },
+                {
+                    "n": 3,
+                    "chunk_id": "c3",
+                    "paper_id": "p3",
+                    "path": "p3/fig3.png",
+                },
+            ],
+        )
+        self.assertEqual(
+            TurnResult(
+                answer="Direct reply",
+                cache_outcome=CacheOutcome(status="skipped"),
+            ).image_references,
+            [],
+        )
+
     def test_cache_outcome_turn_result_and_generation_error(self):
         cache = CacheOutcome(
             status="hit",

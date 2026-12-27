@@ -199,24 +199,14 @@ def make_task(graph, top_k: int, use_images: bool):
             },
         )
         # Text only: the RAGAS judge is text-only, so contexts stay text.
-        # Image references are derived from the canonical source images in
-        # source order; paths only (never bytes) so they show up in the output.
-        images_used = [
-            {
-                "n": image.n,
-                "chunk_id": source.chunk_id,
-                "paper_id": source.paper_id,
-                "path": image.path,
-            }
-            for source in result.sources
-            for image in source.images
-        ]
+        # Image references are paths only (never bytes), in source/image order,
+        # so they show up in the output.
         return {
             "answer": result.answer,
             "contexts": [source.text or "" for source in result.sources],
             "paper_ids": [source.paper_id for source in result.sources],
             "rerank_fallback": result.rerank_fallback,
-            "images_used": images_used,
+            "images_used": result.image_references,
             "image_fallback": result.image_fallback,
         }
 

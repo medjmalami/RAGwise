@@ -69,6 +69,20 @@ class TurnResult(BaseModel):
             raise ValueError("A turn result requires a non-empty answer")
         return value
 
+    @property
+    def image_references(self) -> list[dict[str, Any]]:
+        """Image references in canonical source/image order."""
+        return [
+            {
+                "n": image.n,
+                "chunk_id": source.chunk_id,
+                "paper_id": source.paper_id,
+                "path": image.path,
+            }
+            for source in self.sources
+            for image in source.images
+        ]
+
 
 class SourcesEvent(BaseModel):
     name: Literal["sources"] = "sources"

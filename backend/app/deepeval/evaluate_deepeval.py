@@ -408,12 +408,14 @@ def make_task(
                 rewritten_query = user_input
                 rerank_fallback = True
                 image_fallback = False
+                image_references: list[dict[str, Any]] = []
                 sources: list[Source] = []
             else:
                 answer = result.answer
                 rewritten_query = result.rewritten_query
                 rerank_fallback = result.rerank_fallback
                 image_fallback = result.image_fallback
+                image_references = result.image_references
                 sources = result.sources
 
             history.append(HistoryMessage(role="user", content=user_input))
@@ -426,16 +428,7 @@ def make_task(
                     "rewritten_query": rewritten_query,
                     "rerank_fallback": bool(rerank_fallback),
                     "image_fallback": bool(image_fallback),
-                    "images_used": [
-                        {
-                            "n": image.n,
-                            "chunk_id": source.chunk_id,
-                            "paper_id": source.paper_id,
-                            "path": image.path,
-                        }
-                        for source in sources
-                        for image in source.images
-                    ],
+                    "images_used": image_references,
                     "history_len": history_len,
                 }
             )
