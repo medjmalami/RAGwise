@@ -20,7 +20,6 @@ from langchain_core.runnables import RunnableConfig
 from langfuse import get_client, propagate_attributes
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
-from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from qdrant_client import QdrantClient, models
 
@@ -147,14 +146,6 @@ class RetrieveInput(BaseModel):
     has_picture: StrictBool | None = Field(
         default=None, description="Filter by whether a chunk has a figure"
     )
-
-
-class RetrievalError(Exception):
-    """Legacy expand-phase alias for unconverted callers; no path raises it."""
-
-
-# GenerationError is defined on the public turn contract and re-exported here
-# for callers that still import it from the legacy graph module.
 
 
 # ---------------------------------------------------------------------------
@@ -374,7 +365,7 @@ def _build_messages(
 # ---------------------------------------------------------------------------
 # Graph factory
 # ---------------------------------------------------------------------------
-def _build_compiled_rag_graph(
+def build_rag_graph(
     embedder: QueryEmbedder,
     client: QdrantClient,
     llm: BaseChatModel,
@@ -384,7 +375,7 @@ def _build_compiled_rag_graph(
     cache: Optional[SemanticCache] = None,
     cache_options: Optional[CacheOptions] = None,
     cache_write_enabled: bool = True,
-) -> CompiledStateGraph:
+) -> RagGraph:
     if use_images and not isinstance(llm, PathImageChatOpenAI):
         raise TypeError(
             "use_images=True needs a PathImageChatOpenAI (app.services.vision_llm); "
@@ -823,7 +814,7 @@ def _build_compiled_rag_graph(
     if use_cache:
         destinations.append("write_cache")
     builder.add_conditional_edges("generate", after_generate, destinations)
-    return builder.compile()
+    return RagGraph(builder.compile(), use_cache=use_cache)
 
 
 # ---------------------------------------------------------------------------
@@ -873,11 +864,11 @@ def _source_event_data(sources: list[Source]) -> list[dict[str, Any]]:
 class RagGraph:
     """TurnRunner facade over the LangGraph workflow.
 
-    During the expand phase it also forwards the legacy raw graph entry points
-    (``ainvoke``/``astream``) so unconverted callers keep working unchanged.
+    This is the sole public graph interface; internal graph state, node names,
+    and stream updates stay private.
     """
 
-    def __init__(self, compiled: CompiledStateGraph, *, use_cache: bool = False):
+    def __init__(self, compiled: Any, *, use_cache: bool = False):
         self._compiled = compiled
         self._use_cache = use_cache
 
@@ -995,74 +986,3 @@ class RagGraph:
         if result is None:
             raise GenerationError("The turn ended without producing a result")
         return result
-
-    async def ainvoke(
-        self,
-        input: Any,
-        config: Optional[RunnableConfig] = None,
-        **kwargs: Any,
-    ) -> Any:
-        """Legacy raw graph entry point kept during the expand phase."""
-        return await self._compiled.ainvoke(input, config=config, **kwargs)
-
-    async def astream(
-        self,
-        input: Any,
-        config: Optional[RunnableConfig] = None,
-        **kwargs: Any,
-    ) -> AsyncIterator[Any]:
-        """Legacy raw graph entry point kept during the expand phase."""
-        async for item in self._compiled.astream(input, config=config, **kwargs):
-            yield item
-
-
-def build_legacy_rag_graph(
-    embedder: QueryEmbedder,
-    client: QdrantClient,
-    llm: BaseChatModel,
-    reranker: CohereReranker,
-    use_images: bool = True,
-    use_cache: bool = False,
-    cache: Optional[SemanticCache] = None,
-    cache_options: Optional[CacheOptions] = None,
-    cache_write_enabled: bool = True,
-) -> CompiledStateGraph:
-    """Legacy raw graph builder kept for callers not yet migrated."""
-    return _build_compiled_rag_graph(
-        embedder,
-        client,
-        llm,
-        reranker,
-        use_images=use_images,
-        use_cache=use_cache,
-        cache=cache,
-        cache_options=cache_options,
-        cache_write_enabled=cache_write_enabled,
-    )
-
-
-def build_rag_graph(
-    embedder: QueryEmbedder,
-    client: QdrantClient,
-    llm: BaseChatModel,
-    reranker: CohereReranker,
-    use_images: bool = True,
-    use_cache: bool = False,
-    cache: Optional[SemanticCache] = None,
-    cache_options: Optional[CacheOptions] = None,
-    cache_write_enabled: bool = True,
-) -> RagGraph:
-    return RagGraph(
-        _build_compiled_rag_graph(
-            embedder,
-            client,
-            llm,
-            reranker,
-            use_images=use_images,
-            use_cache=use_cache,
-            cache=cache,
-            cache_options=cache_options,
-            cache_write_enabled=cache_write_enabled,
-        ),
-        use_cache=use_cache,
-    )

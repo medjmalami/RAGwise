@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 from typing import Any, Literal, Optional, Protocol, runtime_checkable
 
 from langchain_core.runnables import RunnableConfig
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class GenerationError(Exception):
@@ -62,28 +62,12 @@ class TurnResult(BaseModel):
     image_fallback: bool = False
     cache_outcome: CacheOutcome
 
-    @model_validator(mode="before")
-    @classmethod
-    def _accept_cache_alias(cls, data: Any) -> Any:
-        if (
-            isinstance(data, dict)
-            and "cache_outcome" not in data
-            and "cache" in data
-        ):
-            return {**data, "cache_outcome": data["cache"]}
-        return data
-
     @field_validator("answer")
     @classmethod
     def _require_answer(cls, value: str) -> str:
         if not value.strip():
             raise ValueError("A turn result requires a non-empty answer")
         return value
-
-    @property
-    def cache(self) -> CacheOutcome:
-        """Alias for callers that name the cache outcome field `cache`."""
-        return self.cache_outcome
 
 
 class SourcesEvent(BaseModel):
