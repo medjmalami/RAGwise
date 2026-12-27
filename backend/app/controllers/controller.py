@@ -15,11 +15,15 @@ Events (all `data:` payloads are JSON)
 --------------------------------------
 title    {"title": str}                       new conversations only
 sources  [{score, retrieval_score, hybrid_rank, chunk_id, paper_id, text, payload, images}]
+                                              canonical source shape; `images` is always
+                                              present (`[]` when none) and `retrieval_score` /
+                                              `hybrid_rank` are additive fields
 token    {"text": str}                        streamed answer text
 reset    {}                                   image-fallback retry: drop partial text
 done     {"conversation_id", "title", "answer", "sources"}
-                                              sent AFTER the DB commit; `answer`
-                                              is authoritative (replace streamed text)
+                                              sent AFTER the DB commit; `answer` is
+                                              authoritative (replace streamed text) and
+                                              `sources` uses the canonical source shape
 error    {"detail": str}                      terminal; nothing was saved
 ": keepalive" comment every KEEPALIVE_SECONDS while waiting.
 

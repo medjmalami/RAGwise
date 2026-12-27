@@ -2,8 +2,9 @@
 
 Serving enables a shared first-question cache in `ragwise_cache`. Follow-ups
 (including summary-only history) bypass it. Hits restore the answer, ordered
-sources, and image references through the same SSE protocol, then save a normal
-conversation turn. Answers with no sources, a failed retrieval, reranking or
+canonical sources (with always-present `images` plus additive `retrieval_score`
+and `hybrid_rank` fields), and image references through the same SSE protocol,
+then save a normal conversation turn. Answers with no sources, a failed retrieval, reranking or
 image fallback, an empty answer, or common abstention phrases are not cached;
 writes are also skipped when no cached embedding is available. Abstention
 detection is heuristic. Cached entries are validated on read, and malformed
