@@ -67,3 +67,7 @@ dev: _ensure-deps migrate
     pids+=($!)
 
     wait -n "${pids[@]}"
+
+# Run backend tests in a test-only environment
+test:
+    cd backend && uv run --locked --no-default-groups --group test pytest

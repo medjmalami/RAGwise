@@ -40,7 +40,7 @@ uncached evaluation baselines; pass `--use-cache` only for explicit cache
 experiments, after provisioning the collection. Serving opts in separately.
 
 Run focused regression checks from `backend/`:
-`PYTHONPATH=. uv run python scripts/test_semantic_cache.py`.
+`uv run --locked --no-default-groups --group test pytest tests/test_semantic_cache.py`.
 
 ## Semantic cache benchmark
 

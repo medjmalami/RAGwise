@@ -25,7 +25,7 @@ Use four-space indentation and `snake_case` for Python modules, functions, and v
 
 ## Testing Guidelines
 
-There is currently no tracked automated test suite or coverage requirement. For backend changes, apply migrations and exercise affected API routes or the available scripts under `backend/scripts/`; for frontend changes, run `bun run build` and manually check the affected flow. Evaluation scripts are environment- and service-dependent rather than unit tests.
+Backend regression tests live under `backend/tests/` and use pytest. Run them from `backend/` with `uv run --locked --no-default-groups --group test pytest` (or `just test` from the repository root). Run the frontend test suite with `bun test` from `frontend/`. CI runs backend tests, frontend tests, and Gitleaks on pull requests and pushes to `main`; all three are required checks. For backend changes, also apply migrations and exercise affected API routes; for frontend changes, run `bun run build` and manually check the affected flow. Evaluation scripts are environment- and service-dependent rather than unit tests.
 
 ## Commits & Pull Requests
 

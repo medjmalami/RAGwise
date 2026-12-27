@@ -1,15 +1,9 @@
-"""Shared fakes and fixtures for turn-interface regression scripts.
-
-Run scripts from backend/: PYTHONPATH=. .venv/bin/python scripts/test_*.py
-"""
+"""Shared fakes and harness for backend regression tests."""
 
 from __future__ import annotations
 
-import os
-import unittest
-from contextlib import nullcontext
 from typing import Any
-from unittest.mock import AsyncMock, create_autospec, patch
+from unittest.mock import AsyncMock, create_autospec
 from uuid import uuid4
 
 from langchain_core.callbacks import BaseCallbackHandler
@@ -27,7 +21,7 @@ from app.graph.turn import (
 )
 from app.services.rerank import CohereReranker
 from app.services.retrieve_from_qdrant import QueryEmbedder
-from app.services.semantic_cache import CacheOptions, SemanticCache
+from app.services.semantic_cache import SemanticCache
 from app.services.vision_llm import PathImageChatOpenAI
 
 VECTOR = [1.0] + [0.0] * 1023
@@ -125,35 +119,20 @@ class CapturePrompts(BaseCallbackHandler):
         self.metadata.append(kwargs.get("metadata") or {})
 
 
-class TurnGraphTestCase(unittest.IsolatedAsyncioTestCase):
-    """Shared fixture wiring a real graph facade to an in-memory cache."""
+class TurnGraphHarness:
+    """Wires a real graph facade to an in-memory cache."""
 
     collection_prefix = "ragwise_turn_test_"
     default_answer = "Answer [1]."
 
-    async def asyncSetUp(self):
-        telemetry = patch("app.graph.rag_graph.get_client")
-        telemetry.start()
-        self.addCleanup(telemetry.stop)
-        propagation = patch(
-            "app.graph.rag_graph.propagate_attributes",
-            side_effect=lambda **kw: nullcontext(),
-        )
-        propagation.start()
-        self.addCleanup(propagation.stop)
-        self.live = os.environ.get("RAGWISE_TEST_QDRANT_URL")
-        self.client = (
-            QdrantClient(url=self.live, timeout=2)
-            if self.live
-            else QdrantClient(":memory:")
-        )
-        self.cache = SemanticCache(
-            self.client,
-            CacheOptions(
-                collection=f"{self.collection_prefix}{uuid4().hex}"
-            ),
-        )
-        await self.cache.initialize()
+    def __init__(
+        self,
+        *,
+        client: QdrantClient,
+        cache: SemanticCache,
+    ) -> None:
+        self.client = client
+        self.cache = cache
         reranker = create_autospec(CohereReranker, instance=True)
         reranker.model = "test"
         self.rerank_mock: AsyncMock = reranker.rerank
@@ -162,11 +141,6 @@ class TurnGraphTestCase(unittest.IsolatedAsyncioTestCase):
         self.llm = ToolChatModel(
             responses=[search(), AIMessage(content=self.default_answer)]
         )
-
-    async def asyncTearDown(self):
-        if self.live:
-            self.client.delete_collection(self.cache.options.collection)
-        self.client.close()
 
     def graph(self, llm=None, **kwargs):
         return build_rag_graph(
@@ -184,11 +158,11 @@ class TurnGraphTestCase(unittest.IsolatedAsyncioTestCase):
         result = None
         async for item in graph.stream_turn(turn, config=config):
             if isinstance(item, TurnResult):
-                self.assertIsNone(result)
+                assert result is None
                 result = item
             else:
-                self.assertIsNone(result)
-                self.assertIsInstance(item, (SourcesEvent, TokenEvent, ResetEvent))
+                assert result is None
+                assert isinstance(item, (SourcesEvent, TokenEvent, ResetEvent))
                 events.append(item)
-        self.assertIsNotNone(result)
+        assert result is not None
         return events, result
