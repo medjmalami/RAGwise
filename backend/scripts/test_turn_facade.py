@@ -17,16 +17,16 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.outputs import ChatGenerationChunk
-from pydantic import Field
+from pydantic import Field, ValidationError
 from qdrant_client import QdrantClient
 
+from app.graph import rag_graph as rag_graph_module
 from app.graph import turn as turn_contract
 from app.graph.rag_graph import (
     NO_DOCS_ANSWER,
     PARTIAL_SEARCH_ANSWER,
     SEARCH_FAILED_ANSWER,
     RagGraph,
-    build_legacy_rag_graph,
     build_rag_graph,
 )
 from app.graph.turn import (
@@ -221,6 +221,9 @@ class TurnContractTests(unittest.TestCase):
         self.assertEqual(result.cache_outcome.write_status, "skipped")
         self.assertIsNone(result.cache_outcome.skip_reason)
         self.assertEqual(result.cache_outcome.score, 0.99)
+        self.assertFalse(hasattr(result, "cache"))
+        with self.assertRaises(ValidationError):
+            TurnResult(answer="Answer", cache=cache)
         self.assertTrue(issubclass(GenerationError, Exception))
         self.assertFalse(hasattr(turn_contract, "RetrievalError"))
 
@@ -806,35 +809,15 @@ class RagGraphFacadeTests(unittest.IsolatedAsyncioTestCase):
                 )
         self.assertEqual(retrieve.call_count, 3)
 
-    async def test_legacy_raw_graph_entry_points_still_work(self):
-        raw_model = ToolChatModel(responses=[AIMessage(content="Raw answer")])
-        raw_graph = build_legacy_rag_graph(
-            QueryEmbedder(),
-            self.client,
-            raw_model,
-            self.reranker,
-            use_images=False,
-        )
-        self.assertFalse(hasattr(raw_graph, "stream_turn"))
-        with (
-            patch("app.graph.rag_graph.embed_query", return_value=EMBEDDED),
-            patch("app.graph.rag_graph.retrieve_top_k"),
-        ):
-            state = await raw_graph.ainvoke(
-                {"query": "raw", "top_k": 5, "history": []}
-            )
-        self.assertEqual(state["answer"], "Raw answer")
-
-        facade_model = ToolChatModel(responses=[AIMessage(content="Facade answer")])
-        facade = self.graph(facade_model, use_cache=False)
-        with (
-            patch("app.graph.rag_graph.embed_query", return_value=EMBEDDED),
-            patch("app.graph.rag_graph.retrieve_top_k"),
-        ):
-            state = await facade.ainvoke(
-                {"query": "legacy", "top_k": 5, "history": []}
-            )
-        self.assertEqual(state["answer"], "Facade answer")
+    async def test_public_graph_construction_is_facade_only(self):
+        facade = self.graph(self.llm, use_cache=False)
+        self.assertIsInstance(facade, RagGraph)
+        self.assertIsInstance(facade, TurnRunner)
+        self.assertFalse(hasattr(facade, "ainvoke"))
+        self.assertFalse(hasattr(facade, "astream"))
+        self.assertFalse(hasattr(rag_graph_module, "build_legacy_rag_graph"))
+        self.assertFalse(hasattr(rag_graph_module, "RetrievalError"))
+        self.assertFalse(hasattr(rag_graph_module, "CompiledStateGraph"))
 
     async def test_streamed_answer_with_images_and_non_streamed_cache_hit(self):
         with tempfile.TemporaryDirectory() as directory:
