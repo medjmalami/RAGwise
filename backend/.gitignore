@@ -16,3 +16,4 @@ manifest.jsonl
 embed_state
 
 knowledge_graph.json
+.pytest_cache/

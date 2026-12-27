@@ -265,10 +265,15 @@ The indexing pipeline is optional if you already have a populated Qdrant collect
 
 `backend/app/ragas/evaluate_rag.py` evaluates a Langfuse dataset with the RAG graph and RAGAS metrics, while `backend/app/deepeval/evaluate_deepeval.py` runs a multi-turn conversational DeepEval workflow. The semantic cache benchmark is in `backend/app/cache/evaluate_cache.py`. See [docs/evaluation.md](docs/evaluation.md) for testset preparation, upload, evaluation commands, options, and results, and [docs/semantic-cache.md](docs/semantic-cache.md) for the cache benchmark and results.
 
+## Tests
+
+Backend regression tests live in `backend/tests/` and use pytest; run them from `backend/` with `uv run --locked --no-default-groups --group test pytest` (or `just test` from the repository root). The frontend citations test runs with `bun test` from `frontend/`. GitHub Actions runs backend tests, frontend tests, and Gitleaks on pull requests and pushes to `main`, and all three checks block merging.
+
 ## Development notes
 
 - Contributor workflow, coding conventions, validation guidance, and pull request expectations are documented in [AGENTS.md](AGENTS.md).
 - Run Python commands with `backend/` as the working directory; the backend package and its `.env` are resolved from there.
+- `uv sync` installs the backend development group (tests plus indexing and evaluation tooling); `uv sync --locked --no-default-groups --group test` installs only runtime and test dependencies.
 - The Compose file starts PostgreSQL and Qdrant only. Run Ollama separately. Langfuse can run as a local self-hosted v4 instance or through Langfuse Cloud; `LANGFUSE_BASE_URL` selects the endpoint. See the [official Langfuse self-hosting documentation](https://langfuse.com/self-hosting) for deployment instructions.
 - Langfuse configuration is required: the backend settings require its keys and base URL at import, and startup initializes the Langfuse client and trace exporter. The application does not provide a no-Langfuse mode.
 - Database migrations are managed by Alembic. Apply them with `uv run alembic upgrade head` from `backend/`.
