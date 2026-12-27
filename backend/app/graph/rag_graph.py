@@ -816,7 +816,7 @@ def build_rag_graph(
     if use_cache:
         destinations.append("write_cache")
     builder.add_conditional_edges("generate", after_generate, destinations)
-    return RagGraph(builder.compile(), use_cache=use_cache)
+    return RagGraph(builder.compile())
 
 
 # ---------------------------------------------------------------------------
@@ -870,9 +870,8 @@ class RagGraph:
     and stream updates stay private.
     """
 
-    def __init__(self, compiled: Any, *, use_cache: bool = False):
+    def __init__(self, compiled: Any):
         self._compiled = compiled
-        self._use_cache = use_cache
 
     async def stream_turn(
         self, turn: TurnInput, config: Optional[RunnableConfig] = None
@@ -946,22 +945,14 @@ class RagGraph:
 
         cache_status = tracked.get("cache_status")
         cache_write_status = tracked.get("cache_write_status")
-        cache_skip_reason = tracked.get("cache_skip_reason")
-        if cache_status is None:
-            cache_status = "skipped"
-            if cache_skip_reason is None:
-                if not self._use_cache:
-                    cache_skip_reason = "disabled"
-                elif turn.history or turn.summary:
-                    cache_skip_reason = "follow_up"
-        if cache_write_status is None:
-            cache_write_status = "skipped"
+        if cache_status is None or cache_write_status is None:
+            raise GenerationError("The graph finished without a cache outcome")
         cache_score = tracked.get("cache_score")
         cache_outcome = CacheOutcome(
-            status=str(cache_status),
+            status=cache_status,
             score=float(cache_score) if cache_score is not None else None,
-            write_status=str(cache_write_status),
-            skip_reason=cache_skip_reason,
+            write_status=cache_write_status,
+            skip_reason=tracked.get("cache_skip_reason"),
         )
         rewritten_query = tracked.get("rewritten_query") or turn.query
         sources = _canonical_sources(
