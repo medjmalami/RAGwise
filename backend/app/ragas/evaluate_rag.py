@@ -55,6 +55,7 @@ from ragas.metrics import (
 
 from app.config.config import settings
 from app.graph.rag_graph import build_rag_graph
+from app.graph.turn import TurnInput
 from app.services.llm_factory import build_llms
 from app.services.rerank import CohereReranker
 from app.services.retrieve_from_qdrant import QueryEmbedder
@@ -180,12 +181,12 @@ def make_task(graph, top_k: int, use_images: bool):
         question = _field(item, "input")
         handler = CallbackHandler()
         await pacer.wait()
-        result = await graph.ainvoke(
-            {
-                "query": question,
-                "top_k": top_k,
-                "history": [],
-            },
+        result = await graph.run_turn(
+            TurnInput(
+                query=question,
+                top_k=top_k,
+                history=[],
+            ),
             config={
                 "callbacks": [handler],
                 # Trace-level tags: filterable in the Langfuse traces table.
@@ -197,16 +198,26 @@ def make_task(graph, top_k: int, use_images: bool):
                 },
             },
         )
-        chunks = result.get("chunks", [])
+        # Text only: the RAGAS judge is text-only, so contexts stay text.
+        # Image references are derived from the canonical source images in
+        # source order; paths only (never bytes) so they show up in the output.
+        images_used = [
+            {
+                "n": image.n,
+                "chunk_id": source.chunk_id,
+                "paper_id": source.paper_id,
+                "path": image.path,
+            }
+            for source in result.sources
+            for image in source.images
+        ]
         return {
-            "answer": result["answer"],
-            # Text only: the RAGAS judge is text-only, so contexts stay text.
-            "contexts": [c["text"] for c in chunks],
-            "paper_ids": [c["paper_id"] for c in chunks],
-            "rerank_fallback": result.get("rerank_fallback", False),
-            # Paths only (never bytes) so they show up in the item output.
-            "images_used": result.get("images_used", []),
-            "image_fallback": result.get("image_fallback", False),
+            "answer": result.answer,
+            "contexts": [source.text or "" for source in result.sources],
+            "paper_ids": [source.paper_id for source in result.sources],
+            "rerank_fallback": result.rerank_fallback,
+            "images_used": images_used,
+            "image_fallback": result.image_fallback,
         }
 
     return task
