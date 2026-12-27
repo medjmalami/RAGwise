@@ -3,8 +3,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Optional, TypedDict, cast
+from typing import Any, Optional, TypedDict, cast
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
@@ -19,10 +20,23 @@ from langchain_core.runnables import RunnableConfig
 from langfuse import get_client, propagate_attributes
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
-from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from qdrant_client import QdrantClient, models
 
+from app.graph.turn import (
+    CacheOutcome,
+    GenerationError,
+    ResetEvent,
+    Source,
+    SourceImage,
+    SourcesEvent,
+    TokenEvent,
+    TurnEvent,
+    TurnInput,
+    TurnResult,
+    serialize_sources,
+)
+from app.services.arxiv_metadata import arxiv_display_metadata
 from app.services.rerank import CohereReranker
 from app.services.retrieve_from_qdrant import (
     DEFAULT_COLLECTION,
@@ -133,14 +147,6 @@ class RetrieveInput(BaseModel):
     has_picture: StrictBool | None = Field(
         default=None, description="Filter by whether a chunk has a figure"
     )
-
-
-class RetrievalError(Exception):
-    """Raised when the retrieve node fails."""
-
-
-class GenerationError(Exception):
-    """Raised when the generate node fails."""
 
 
 # ---------------------------------------------------------------------------
@@ -370,7 +376,7 @@ def build_rag_graph(
     cache: Optional[SemanticCache] = None,
     cache_options: Optional[CacheOptions] = None,
     cache_write_enabled: bool = True,
-) -> CompiledStateGraph:
+) -> RagGraph:
     if use_images and not isinstance(llm, PathImageChatOpenAI):
         raise TypeError(
             "use_images=True needs a PathImageChatOpenAI (app.services.vision_llm); "
@@ -738,6 +744,8 @@ def build_rag_graph(
         image_fallback = False
         try:
             response = await respond(used, fallback=False)
+        except GenerationError:
+            raise
         except Exception as exc:
             if not used:
                 raise GenerationError(str(exc)) from exc
@@ -809,4 +817,162 @@ def build_rag_graph(
     if use_cache:
         destinations.append("write_cache")
     builder.add_conditional_edges("generate", after_generate, destinations)
-    return builder.compile()
+    return RagGraph(builder.compile())
+
+
+# ---------------------------------------------------------------------------
+# Public turn facade
+# ---------------------------------------------------------------------------
+def _canonical_sources(
+    chunks: list[dict], images_used: Optional[list[dict]] = None
+) -> list[Source]:
+    """Shape workflow chunks into the canonical public source list."""
+    images_by_chunk: dict[Optional[str], list[SourceImage]] = {}
+    for image in images_used or []:
+        chunk_id = image.get("chunk_id")
+        images_by_chunk.setdefault(chunk_id, []).append(
+            SourceImage(path=image["path"], n=image["n"])
+        )
+
+    sources: list[Source] = []
+    seen_chunk_ids: set[str] = set()
+    for chunk in chunks:
+        chunk_id = chunk.get("chunk_id")
+        if chunk_id is not None:
+            if chunk_id in seen_chunk_ids:
+                continue
+            seen_chunk_ids.add(chunk_id)
+        payload = dict(chunk.get("payload") or {})
+        for key, value in arxiv_display_metadata(chunk.get("paper_id")).items():
+            payload.setdefault(key, value)
+        sources.append(
+            Source(
+                score=chunk.get("score"),
+                retrieval_score=chunk.get("retrieval_score"),
+                hybrid_rank=chunk.get("hybrid_rank"),
+                chunk_id=chunk_id,
+                paper_id=chunk.get("paper_id"),
+                text=chunk.get("text"),
+                payload=payload,
+                images=images_by_chunk.get(chunk_id, []),
+            )
+        )
+    return sources
+
+
+class RagGraph:
+    """TurnRunner facade over the LangGraph workflow.
+
+    This is the sole public graph interface; internal graph state, node names,
+    and stream updates stay private.
+    """
+
+    def __init__(self, compiled: Any):
+        self._compiled = compiled
+
+    async def stream_turn(
+        self, turn: TurnInput, config: Optional[RunnableConfig] = None
+    ) -> AsyncIterator[TurnEvent | TurnResult]:
+        state_input = {
+            "query": turn.query,
+            "top_k": turn.top_k,
+            "history": [
+                message.model_dump(exclude_none=True) for message in turn.history
+            ],
+            "history_summary": turn.summary,
+        }
+        stream_kwargs: dict[str, Any] = {"stream_mode": ["custom", "updates"]}
+        if config is not None:
+            stream_kwargs["config"] = config
+
+        tracked: dict[str, Any] = {}
+        sources_sent = False
+
+        async for part in self._compiled.astream(state_input, **stream_kwargs):
+            mode, data = cast(tuple[str, Any], part)
+            if mode == "custom":
+                event = data.get("event")
+                if event == "reset":
+                    yield ResetEvent()
+                elif event == "token":
+                    if not sources_sent:
+                        sources = _canonical_sources(
+                            list(tracked.get("chunks") or []), []
+                        )
+                        yield SourcesEvent(data=serialize_sources(sources))
+                        sources_sent = True
+                    yield TokenEvent(data={"text": data["text"]})
+            elif mode == "updates":
+                for _, update in data.items():
+                    if not isinstance(update, dict):
+                        continue
+                    has_answer = "answer" in update
+                    update_chunks = update.get("chunks") if "chunks" in update else None
+                    update_images = (
+                        update.get("images_used")
+                        if "images_used" in update
+                        else None
+                    )
+                    tracked.update(update)
+                    if not has_answer:
+                        continue
+                    chunks = list(
+                        update_chunks
+                        if update_chunks is not None
+                        else (tracked.get("chunks") or [])
+                    )
+                    images_used = list(
+                        update_images
+                        if update_images is not None
+                        else (tracked.get("images_used") or [])
+                    )
+                    sources = _canonical_sources(chunks, images_used)
+                    if not sources_sent or images_used:
+                        yield SourcesEvent(data=serialize_sources(sources))
+                        sources_sent = True
+                    if not update.get("answer_streamed", False):
+                        yield TokenEvent(data={"text": str(update["answer"])})
+
+        answer = tracked.get("answer")
+        if answer is None:
+            raise GenerationError("The graph finished without producing an answer")
+        answer = str(answer)
+        if not answer.strip():
+            raise GenerationError("The model returned an empty answer")
+
+        cache_status = tracked.get("cache_status")
+        cache_write_status = tracked.get("cache_write_status")
+        if cache_status is None or cache_write_status is None:
+            raise GenerationError("The graph finished without a cache outcome")
+        cache_score = tracked.get("cache_score")
+        cache_outcome = CacheOutcome(
+            status=cache_status,
+            score=float(cache_score) if cache_score is not None else None,
+            write_status=cache_write_status,
+            skip_reason=tracked.get("cache_skip_reason"),
+        )
+        rewritten_query = tracked.get("rewritten_query") or turn.query
+        sources = _canonical_sources(
+            list(tracked.get("chunks") or []),
+            list(tracked.get("images_used") or []),
+        )
+        yield TurnResult(
+            answer=answer,
+            sources=sources,
+            rewritten_query=str(rewritten_query),
+            search_queries=[str(query) for query in tracked.get("search_queries") or []],
+            rerank_fallback=bool(tracked.get("rerank_fallback", False)),
+            image_fallback=bool(tracked.get("image_fallback", False)),
+            cache_outcome=cache_outcome,
+        )
+
+    async def run_turn(
+        self, turn: TurnInput, config: Optional[RunnableConfig] = None
+    ) -> TurnResult:
+        result: Optional[TurnResult] = None
+        async for item in self.stream_turn(turn, config):
+            if isinstance(item, TurnResult):
+                result = item
+        if result is None:
+            raise GenerationError("The turn ended without producing a result")
+        return result

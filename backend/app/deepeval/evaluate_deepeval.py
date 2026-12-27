@@ -300,6 +300,7 @@ def _serialize_test_case(
                     "paper_ids": list(detail.get("paper_ids", [])),
                     "rewritten_query": detail.get("rewritten_query"),
                     "rerank_fallback": bool(detail.get("rerank_fallback", False)),
+                    "image_fallback": bool(detail.get("image_fallback", False)),
                     "images_used": list(detail.get("images_used", [])),
                     "history_len": detail.get("history_len"),
                 }
@@ -323,7 +324,13 @@ def make_task(
     from langfuse import propagate_attributes
     from langfuse.langchain import CallbackHandler
 
-    from app.graph.rag_graph import GenerationError, RetrievalError
+    from app.graph.turn import (
+        GenerationError,
+        HistoryMessage,
+        Source,
+        TurnInput,
+        TurnResult,
+    )
 
     rerank_limiter = _RerankRateLimiter(DEFAULT_RERANK_INTERVAL_S)
 
@@ -331,7 +338,7 @@ def make_task(
         gid = item_id(item)
         session_id = f"{run_name}:{gid}"
         details: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        histories: dict[str, list[dict[str, str]]] = defaultdict(list)
+        histories: dict[str, list[HistoryMessage]] = defaultdict(list)
         failures: list[str] = []
         golden: Any = None
 
@@ -340,16 +347,16 @@ def make_task(
             await rerank_limiter.wait()
             history = histories[thread_id]
             history_len = len(history)
-            state: dict[str, Any] | None = None
+            result: TurnResult | None = None
             last_error: Optional[Exception] = None
 
             for attempt in range(args.retries + 1):
-                input_state = {
-                    "query": user_input,
-                    "top_k": args.top_k,
-                    "history": list(history),
-                    "history_summary": None,
-                }
+                turn_input = TurnInput(
+                    query=user_input,
+                    top_k=args.top_k,
+                    history=list(history),
+                    summary=None,
+                )
                 try:
                     if args.trace:
                         with propagate_attributes(
@@ -367,14 +374,14 @@ def make_task(
                                 "simulated": "true",
                             },
                         ):
-                            state = await graph.ainvoke(
-                                input_state,
+                            result = await graph.run_turn(
+                                turn_input,
                                 config={"callbacks": [CallbackHandler()]},
                             )
                     else:
-                        state = await graph.ainvoke(input_state)
+                        result = await graph.run_turn(turn_input)
                     break
-                except (RetrievalError, GenerationError) as exc:
+                except GenerationError as exc:
                     last_error = exc
                     if attempt < args.retries:
                         delay = 2**attempt
@@ -393,38 +400,35 @@ def make_task(
                     last_error = exc
                     break
 
-            if state is None:
+            if result is None:
                 error_text = f"{type(last_error).__name__}: {last_error}"
                 failures.append(error_text)
                 log.error("Graph failed for %s: %s", gid, error_text)
-                state = {
-                    "answer": "",
-                    "chunks": [],
-                    "rewritten_query": user_input,
-                    "rerank_fallback": True,
-                    "images_used": [],
-                }
+                answer = ""
+                rewritten_query = user_input
+                rerank_fallback = True
+                image_fallback = False
+                image_references: list[dict[str, Any]] = []
+                sources: list[Source] = []
+            else:
+                answer = result.answer
+                rewritten_query = result.rewritten_query
+                rerank_fallback = result.rerank_fallback
+                image_fallback = result.image_fallback
+                image_references = result.image_references
+                sources = result.sources
 
-            answer = str(state.get("answer") or "")
-            chunks = state.get("chunks") or []
-            history.append({"role": "user", "content": user_input})
-            history.append({"role": "assistant", "content": answer})
+            history.append(HistoryMessage(role="user", content=user_input))
+            history.append(HistoryMessage(role="assistant", content=answer))
             details[thread_id].append(
                 {
-                    "chunk_ids": [chunk.get("chunk_id") for chunk in chunks],
-                    "paper_ids": [chunk.get("paper_id") for chunk in chunks],
-                    "contexts": [chunk.get("text", "") for chunk in chunks],
-                    "rewritten_query": state.get("rewritten_query"),
-                    "rerank_fallback": bool(state.get("rerank_fallback", False)),
-                    "images_used": [
-                        {
-                            "n": image.get("n"),
-                            "chunk_id": image.get("chunk_id"),
-                            "paper_id": image.get("paper_id"),
-                            "path": image.get("path"),
-                        }
-                        for image in (state.get("images_used") or [])
-                    ],
+                    "chunk_ids": [source.chunk_id for source in sources],
+                    "paper_ids": [source.paper_id for source in sources],
+                    "contexts": [source.text or "" for source in sources],
+                    "rewritten_query": rewritten_query,
+                    "rerank_fallback": bool(rerank_fallback),
+                    "image_fallback": bool(image_fallback),
+                    "images_used": image_references,
                     "history_len": history_len,
                 }
             )

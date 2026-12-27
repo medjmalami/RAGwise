@@ -14,6 +14,7 @@ from app.config.config import settings
 from app.config.telemetry import create_tracer_provider
 from app.conversations.routes.conversation_routes import router as conversations_router
 from app.graph.rag_graph import build_rag_graph
+from app.graph.turn import TurnRunner
 from app.routes.routes import router
 from app.services.llm_factory import build_llms
 from app.services.semantic_cache import SemanticCache
@@ -75,7 +76,7 @@ async def lifespan(app: FastAPI):
             )
 
     print("Building RAG graph...")
-    app.state.rag_graph = build_rag_graph(
+    runner: TurnRunner = build_rag_graph(
         embedder=app.state.embedder,
         client=app.state.qdrant_client,
         llm=app.state.llm,
@@ -83,6 +84,7 @@ async def lifespan(app: FastAPI):
         use_cache=cache is not None,
         cache=cache,
     )
+    app.state.turn_runner = runner
 
     try:
         yield  # Server runs here, handling requests

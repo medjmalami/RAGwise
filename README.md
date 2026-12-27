@@ -225,7 +225,7 @@ The API exposes:
 | `GET /conversations/{conversation_id}`                    | Read a conversation and its messages with pagination                                                             |
 | `GET /conversations/{conversation_id}/image?path=...`     | Serve an image referenced by a saved message in the caller's conversation                                        |
 
-`POST /answer` accepts `{"query":"..."}` to start a conversation or `{"query":"...","conversation_id":"..."}` to continue one. Its final `done` event contains the saved answer, conversation ID, title, and finalized sources with image references.
+`POST /answer` accepts `{"query":"..."}` to start a conversation or `{"query":"...","conversation_id":"..."}` to continue one. Its final `done` event contains the saved answer, conversation ID, title, and finalized sources with image references. Sources in `sources` and `done.sources` use the canonical shape `{score, retrieval_score, hybrid_rank, chunk_id, paper_id, text, payload, images}`: `images` is always present (an empty list when the source has no figures), while `retrieval_score` and `hybrid_rank` are additive fields alongside the existing fields; event names and payload envelopes are unchanged.
 
 ### Conversation context
 
@@ -248,7 +248,7 @@ Thumbnails also appear in the Sources panel and open a full-size viewer.
 Image references are saved in message source metadata; no migration or new
 environment variable is required. Older messages without recorded image usage
 do not display thumbnails. Text-only fallback responses do not claim image usage.
-The `done` SSE event includes finalized `sources` with `images: [{path, n}]`.
+The `done` SSE event includes finalized `sources` with `images: [{path, n}]` (the list is always present and empty for sources without figures).
 The authenticated `GET /conversations/{id}/image?path=...` endpoint serves only
 images referenced by saved messages in the caller's conversation, beneath the
 model's configured image root. Keep the indexed image files available after reload.

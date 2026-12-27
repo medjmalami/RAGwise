@@ -22,6 +22,7 @@ from qdrant_client import QdrantClient
 
 from app.config.config import settings
 from app.graph import rag_graph
+from app.graph.turn import TurnInput
 from app.services.llm_factory import build_llms
 from app.services.rerank import CohereReranker
 from app.services.retrieve_from_qdrant import QueryEmbedder
@@ -95,15 +96,11 @@ def age_entry(client, collection, days):
 
 
 async def invoke(graph, query, history, top_k, phase, reranker):
-    state = {
-        "query": query,
-        "top_k": top_k,
-        "history": history,
-    }
+    turn = TurnInput(query=query, history=history, top_k=top_k)
     config = {"callbacks": [CallbackHandler()], "run_name": phase}
     await reranker.wait()
     start = time.perf_counter()
-    result = await graph.ainvoke(state, config=config)
+    result = await graph.run_turn(turn, config=config)
     return result, (time.perf_counter() - start) * 1000
 
 
@@ -153,10 +150,11 @@ def make_task(build_graph, cache_client, cache_options, top_k, items, reranker):
             with retrieval:
                 seed, _ = await invoke(seed_graph, seed_query, [], top_k, "seed", reranker)
 
-            output["seed_write_status"] = seed.get("cache_write_status")
-            output["seed_skip_reason"] = seed.get("cache_skip_reason")
-            if seed.get("cache_status") != "miss":
-                raise RuntimeError(f"Seed lookup was {seed.get('cache_status')!r}; expected miss")
+            seed_cache = seed.cache_outcome
+            output["seed_write_status"] = seed_cache.write_status
+            output["seed_skip_reason"] = seed_cache.skip_reason
+            if seed_cache.status != "miss":
+                raise RuntimeError(f"Seed lookup was {seed_cache.status!r}; expected miss")
             if force_empty:
                 if (output["seed_write_status"], output["seed_skip_reason"]) != (
                     "skipped", "no_chunks"
@@ -183,7 +181,7 @@ def make_task(build_graph, cache_client, cache_options, top_k, items, reranker):
             elif scenario == "has_history":
                 history = [
                     {"role": "user", "content": seed_query},
-                    {"role": "assistant", "content": seed["answer"]},
+                    {"role": "assistant", "content": seed.answer},
                 ]
                 expected_status = "skipped" if expected == "miss" else None
                 expected_skip_reason = "follow_up"
@@ -194,25 +192,37 @@ def make_task(build_graph, cache_client, cache_options, top_k, items, reranker):
                 phases.reverse()
             output["first_probe"] = phases[0][0]
             errors = {}
-            probe_state = {}
+            probe_result = None
             for phase, graph in phases:
                 try:
-                    state, elapsed_ms = await invoke(
+                    result, elapsed_ms = await invoke(
                         graph, probe_query, history, top_k, phase, reranker
                     )
                     output[f"{phase}_ms"] = elapsed_ms
                     if phase == "cache_on":
-                        probe_state = state
-                    if not (state.get("answer") or "").strip():
+                        probe_result = result
+                    if not (result.answer or "").strip():
                         errors[phase] = "Graph returned an empty answer"
                 except Exception as exc:
                     log.exception("%s failed for %s", phase, output["case_id"])
                     errors[phase] = type(exc).__name__
 
-            observed = probe_state.get("cache_status")
-            reason = probe_state.get("cache_skip_reason")
+            observed = (
+                probe_result.cache_outcome.status if probe_result is not None else None
+            )
+            reason = (
+                probe_result.cache_outcome.skip_reason
+                if probe_result is not None
+                else None
+            )
             output.update(
-                observed=observed, cache_score=probe_state.get("cache_score"), skip_reason=reason
+                observed=observed,
+                cache_score=(
+                    probe_result.cache_outcome.score
+                    if probe_result is not None
+                    else None
+                ),
+                skip_reason=reason,
             )
             if errors:
                 output.update(verdict="failed", detail=errors)
@@ -225,7 +235,11 @@ def make_task(build_graph, cache_client, cache_options, top_k, items, reranker):
                     and (expected_skip_reason is None or reason == expected_skip_reason)
                     and (
                         failing_cache is None
-                        or (failing_cache.read_attempted and bool(probe_state.get("chunks")))
+                        or (
+                            failing_cache.read_attempted
+                            and probe_result is not None
+                            and bool(probe_result.sources)
+                        )
                     )
                 )
                 output["verdict"] = "passed" if passed else "failed"
