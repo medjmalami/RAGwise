@@ -18,28 +18,6 @@ import pytest
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
 
-
-def _example_settings() -> dict[str, str]:
-    values: dict[str, str] = {}
-    for raw_line in (BACKEND_ROOT / ".env.example").read_text().splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
-            value = value[1:-1]
-        values[key.strip().upper()] = value
-    return values
-
-
-# Importing the evaluation modules builds Settings, which expects the same
-# variables as .env.  Load the tracked example values as placeholders so these
-# mock-only checks stay runnable in a clean checkout; no service client is
-# contacted.
-for _key, _value in _example_settings().items():
-    os.environ.setdefault(_key, _value)
-
 from app.deepeval import evaluate_deepeval  # noqa: E402
 from app.graph.turn import (  # noqa: E402
     CacheOutcome,
