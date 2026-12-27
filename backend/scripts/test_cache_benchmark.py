@@ -8,10 +8,8 @@ import unittest
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
-from uuid import uuid4
 
 from langchain_core.callbacks import BaseCallbackHandler
-from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage
 from qdrant_client import QdrantClient
 
@@ -26,30 +24,7 @@ from app.graph.turn import (
 )
 from app.services.retrieve_from_qdrant import QueryEmbedder
 from app.services.semantic_cache import CacheOptions
-
-CHUNKS = [
-    {
-        "chunk_id": "c1",
-        "paper_id": "p1",
-        "text": "Evidence",
-        "score": 0.9,
-        "payload": {},
-    }
-]
-
-
-class ToolChatModel(FakeMessagesListChatModel):
-    def bind_tools(self, tools, **kwargs):
-        return self
-
-
-def search(query="benchmark query"):
-    return AIMessage(
-        content="",
-        tool_calls=[
-            {"name": "retrieve", "id": uuid4().hex, "args": {"query": query}}
-        ],
-    )
+from turn_test_helpers import CHUNKS, ToolChatModel, search
 
 
 class FakeReranker:
@@ -88,7 +63,7 @@ class CacheBenchmarkTests(unittest.IsolatedAsyncioTestCase):
     def build_graph(self, **kwargs):
         llm = ToolChatModel(
             responses=[
-                search(),
+                search("benchmark query", content=""),
                 AIMessage(content="Generated answer [1]."),
             ]
         )
