@@ -34,6 +34,7 @@ from app.graph.turn import (
     TurnEvent,
     TurnInput,
     TurnResult,
+    serialize_sources,
 )
 from app.services.arxiv_metadata import arxiv_display_metadata
 from app.services.rerank import CohereReranker
@@ -859,10 +860,6 @@ def _canonical_sources(
     return sources
 
 
-def _source_event_data(sources: list[Source]) -> list[dict[str, Any]]:
-    return [source.model_dump(mode="json") for source in sources]
-
-
 class RagGraph:
     """TurnRunner facade over the LangGraph workflow.
 
@@ -902,7 +899,7 @@ class RagGraph:
                         sources = _canonical_sources(
                             list(tracked.get("chunks") or []), []
                         )
-                        yield SourcesEvent(data=_source_event_data(sources))
+                        yield SourcesEvent(data=serialize_sources(sources))
                         sources_sent = True
                     yield TokenEvent(data={"text": data["text"]})
             elif mode == "updates":
@@ -931,7 +928,7 @@ class RagGraph:
                     )
                     sources = _canonical_sources(chunks, images_used)
                     if not sources_sent or images_used:
-                        yield SourcesEvent(data=_source_event_data(sources))
+                        yield SourcesEvent(data=serialize_sources(sources))
                         sources_sent = True
                     if not update.get("answer_streamed", False):
                         yield TokenEvent(data={"text": str(update["answer"])})

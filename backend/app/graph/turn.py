@@ -84,6 +84,11 @@ class TurnResult(BaseModel):
         ]
 
 
+def serialize_sources(sources: list[Source]) -> list[dict[str, Any]]:
+    """JSON-ready canonical source payload shared by sources and done events."""
+    return [source.model_dump(mode="json") for source in sources]
+
+
 class SourcesEvent(BaseModel):
     name: Literal["sources"] = "sources"
     data: list[dict[str, Any]] = Field(default_factory=list)
