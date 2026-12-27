@@ -4,21 +4,15 @@ Run from backend: PYTHONPATH=. .venv/bin/python scripts/test_turn_facade.py
 """
 
 import copy
-import os
 import tempfile
 import unittest
-from contextlib import nullcontext
 from pathlib import Path
-from typing import Any
-from unittest.mock import AsyncMock, create_autospec, patch
+from unittest.mock import patch
 from uuid import uuid4
 
-from langchain_core.callbacks import BaseCallbackHandler
-from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.outputs import ChatGenerationChunk
-from pydantic import Field, ValidationError
-from qdrant_client import QdrantClient
+from pydantic import ValidationError
 
 from app.graph import rag_graph as rag_graph_module
 from app.graph import turn as turn_contract
@@ -27,7 +21,6 @@ from app.graph.rag_graph import (
     PARTIAL_SEARCH_ANSWER,
     SEARCH_FAILED_ANSWER,
     RagGraph,
-    build_rag_graph,
 )
 from app.graph.turn import (
     CacheOutcome,
@@ -42,22 +35,15 @@ from app.graph.turn import (
     TurnResult,
     TurnRunner,
 )
-from app.services.rerank import CohereReranker
-from app.services.retrieve_from_qdrant import QueryEmbedder
-from app.services.semantic_cache import CacheOptions, SemanticCache
-from app.services.vision_llm import PathImageChatOpenAI
-
-VECTOR = [1.0] + [0.0] * 1023
-EMBEDDED = {"dense": VECTOR, "sparse": {"1": 0.5}}
-CHUNKS = [
-    {
-        "chunk_id": "c1",
-        "paper_id": "p1",
-        "text": "Evidence",
-        "score": 0.9,
-        "payload": {},
-    }
-]
+from turn_test_helpers import (
+    CHUNKS,
+    EMBEDDED,
+    CapturePrompts,
+    ScriptedImageChatModel,
+    ToolChatModel,
+    TurnGraphTestCase,
+    search,
+)
 
 
 def chunk(
@@ -71,20 +57,6 @@ def chunk(
         "payload": {} if payload is None else payload,
         **extra,
     }
-
-
-def search(query="What is the evidence?", **filters):
-    return AIMessage(
-        content="Provisional text that should never be sent to chat.",
-        tool_calls=[
-            {"name": "retrieve", "id": uuid4().hex, "args": {"query": query, **filters}}
-        ],
-    )
-
-
-class ToolChatModel(FakeMessagesListChatModel):
-    def bind_tools(self, tools, **kwargs):
-        return self
 
 
 class ChunkedToolChatModel(ToolChatModel):
@@ -102,42 +74,6 @@ class ChunkedToolChatModel(ToolChatModel):
                     content=character, chunk_position=chunk_position
                 )
             )
-
-
-class ScriptedImageChatModel(PathImageChatOpenAI):
-    """PathImageChatOpenAI with scripted non-network responses."""
-
-    responses: list[Any] = Field(default_factory=list)
-    response_index: int = 0
-
-    def bind_tools(self, tools, **kwargs):
-        return self
-
-    def _next_response(self) -> Any:
-        item = self.responses[self.response_index]
-        self.response_index += 1
-        return item
-
-    async def ainvoke(self, input, config=None, **kwargs):
-        item = self._next_response()
-        if isinstance(item, Exception):
-            raise item
-        return item
-
-    async def astream(self, input, config=None, **kwargs):
-        item = self._next_response()
-        if isinstance(item, Exception):
-            raise item
-        if isinstance(item, AIMessage):
-            content = item.content if isinstance(item.content, str) else ""
-            for character in content:
-                yield AIMessageChunk(content=character)
-            return
-        for piece in item.get("chunks", []):
-            yield AIMessageChunk(content=piece)
-        error = item.get("error")
-        if error is not None:
-            raise error
 
 
 class TurnContractTests(unittest.TestCase):
@@ -199,6 +135,93 @@ class TurnContractTests(unittest.TestCase):
         self.assertEqual(reset.name, "reset")
         self.assertEqual(reset.data, {})
 
+    def test_turn_result_derives_ordered_image_references(self):
+        result = TurnResult(
+            answer="Answer",
+            sources=[
+                Source(
+                    chunk_id="c1",
+                    paper_id="p1",
+                    images=[
+                        SourceImage(path="p1/fig1.png", n=1),
+                        SourceImage(path="p1/fig2.png", n=2),
+                    ],
+                ),
+                Source(chunk_id="c2", paper_id="p2"),
+                Source(
+                    chunk_id="c3",
+                    paper_id="p3",
+                    images=[SourceImage(path="p3/fig3.png", n=3)],
+                ),
+            ],
+            cache_outcome=CacheOutcome(status="miss"),
+        )
+
+        self.assertEqual(
+            result.image_references,
+            [
+                {
+                    "n": 1,
+                    "chunk_id": "c1",
+                    "paper_id": "p1",
+                    "path": "p1/fig1.png",
+                },
+                {
+                    "n": 2,
+                    "chunk_id": "c1",
+                    "paper_id": "p1",
+                    "path": "p1/fig2.png",
+                },
+                {
+                    "n": 3,
+                    "chunk_id": "c3",
+                    "paper_id": "p3",
+                    "path": "p3/fig3.png",
+                },
+            ],
+        )
+        self.assertEqual(
+            TurnResult(
+                answer="Direct reply",
+                cache_outcome=CacheOutcome(status="skipped"),
+            ).image_references,
+            [],
+        )
+
+    def test_cache_outcome_and_token_payload_reject_invalid_values(self):
+        for status in ("hit", "miss", "error", "skipped"):
+            self.assertEqual(CacheOutcome(status=status).status, status)
+        for write_status in ("pending", "written", "skipped", "error"):
+            outcome = CacheOutcome(status="miss", write_status=write_status)
+            self.assertEqual(outcome.write_status, write_status)
+        for skip_reason in (
+            "disabled",
+            "follow_up",
+            "invalid_payload",
+            "writes_disabled",
+            "no_embedding",
+            "no_chunks",
+            "retrieval_failed",
+            "fallback",
+            "empty_answer",
+            "abstention",
+        ):
+            outcome = CacheOutcome(status="skipped", skip_reason=skip_reason)
+            self.assertEqual(outcome.skip_reason, skip_reason)
+        self.assertIsNone(
+            CacheOutcome(status="skipped", skip_reason=None).skip_reason
+        )
+        for kwargs in (
+            {"status": "unknown"},
+            {"status": "hit", "write_status": "unknown"},
+            {"status": "skipped", "skip_reason": "unknown"},
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValidationError):
+                CacheOutcome(**kwargs)
+        self.assertEqual(TokenEvent(data={"text": "ok"}).data, {"text": "ok"})
+        with self.assertRaises(ValidationError):
+            TokenEvent(data={"text": 1})
+
     def test_cache_outcome_turn_result_and_generation_error(self):
         cache = CacheOutcome(
             status="hit",
@@ -228,64 +251,9 @@ class TurnContractTests(unittest.TestCase):
         self.assertFalse(hasattr(turn_contract, "RetrievalError"))
 
 
-class RagGraphFacadeTests(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
-        telemetry = patch("app.graph.rag_graph.get_client")
-        telemetry.start()
-        self.addCleanup(telemetry.stop)
-        propagation = patch(
-            "app.graph.rag_graph.propagate_attributes",
-            side_effect=lambda **kw: nullcontext(),
-        )
-        propagation.start()
-        self.addCleanup(propagation.stop)
-        self.live = os.environ.get("RAGWISE_TEST_QDRANT_URL")
-        self.client = (
-            QdrantClient(url=self.live, timeout=2)
-            if self.live
-            else QdrantClient(":memory:")
-        )
-        self.cache = SemanticCache(
-            self.client,
-            CacheOptions(collection="ragwise_turn_facade_test_" + uuid4().hex),
-        )
-        await self.cache.initialize()
-        reranker = create_autospec(CohereReranker, instance=True)
-        reranker.model = "test"
-        self.rerank_mock: AsyncMock = reranker.rerank
-        self.rerank_mock.side_effect = lambda **kwargs: kwargs["chunks"]
-        self.reranker: CohereReranker = reranker
-        self.llm = ToolChatModel(responses=[search(), AIMessage(content="Answer [1].")])
-
-    async def asyncTearDown(self):
-        if self.live:
-            self.client.delete_collection(self.cache.options.collection)
-        self.client.close()
-
-    def graph(self, llm=None, **kwargs):
-        return build_rag_graph(
-            QueryEmbedder(),
-            self.client,
-            llm or self.llm,
-            self.reranker,
-            use_images=kwargs.pop("use_images", False),
-            cache=self.cache,
-            **kwargs,
-        )
-
-    async def collect(self, graph, turn, config=None):
-        events = []
-        result = None
-        async for item in graph.stream_turn(turn, config=config):
-            if isinstance(item, TurnResult):
-                self.assertIsNone(result)
-                result = item
-            else:
-                self.assertIsNone(result)
-                self.assertIsInstance(item, (SourcesEvent, TokenEvent, ResetEvent))
-                events.append(item)
-        self.assertIsNotNone(result)
-        return events, result
+class RagGraphFacadeTests(TurnGraphTestCase):
+    collection_prefix = "ragwise_turn_facade_test_"
+    default_answer = "Answer [1]."
 
     async def test_canonical_sources_and_typed_result_fields(self):
         known_paper = "2608.13410v1"
@@ -560,14 +528,7 @@ class RagGraphFacadeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.answer, "Fallback [1].")
 
     async def test_agent_directed_retrieval_limits_rejections_and_callbacks(self):
-        captured_prompts = []
-        captured_metadata = []
-
-        class CapturePrompts(BaseCallbackHandler):
-            def on_chat_model_start(self, serialized, messages, **kwargs):
-                for batch in messages:
-                    captured_prompts.extend(batch)
-                captured_metadata.append(kwargs.get("metadata") or {})
+        capture = CapturePrompts()
 
         malformed = AIMessage(
             content="",
@@ -599,7 +560,7 @@ class RagGraphFacadeTests(unittest.IsolatedAsyncioTestCase):
                 self.graph(use_cache=False),
                 TurnInput(query="original question"),
                 config={
-                    "callbacks": [CapturePrompts()],
+                    "callbacks": [capture],
                     "metadata": {
                         "custom_key": "custom_value",
                         "langfuse_tags": ["eval"],
@@ -607,6 +568,10 @@ class RagGraphFacadeTests(unittest.IsolatedAsyncioTestCase):
                 },
             )
 
+        captured_prompts = [
+            message for batch in capture.prompts for message in batch
+        ]
+        captured_metadata = capture.metadata
         self.assertEqual(result.answer, "Final [1].")
         self.assertEqual([source.chunk_id for source in result.sources], ["c1"])
         self.assertEqual(result.search_queries, ["first query", "target query"])
@@ -807,6 +772,62 @@ class RagGraphFacadeTests(unittest.IsolatedAsyncioTestCase):
                 await self.graph(use_cache=False).run_turn(
                     TurnInput(query="tool after budget")
                 )
+        self.assertEqual(retrieve.call_count, 3)
+
+    async def test_tool_request_after_budget_is_not_swallowed_by_image_fallback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "figures").mkdir()
+            (root / "figures" / "fig1.png").touch()
+            image_chunks = [
+                chunk(
+                    "c1",
+                    "p1",
+                    "Evidence with figure",
+                    payload={
+                        "has_picture": True,
+                        "image_paths": ["figures/fig1.png"],
+                    },
+                )
+            ]
+            llm = ScriptedImageChatModel(
+                api_key="test",
+                model="test",
+                images_root=root,
+                responses=[
+                    search("one"),
+                    search("two"),
+                    search("three"),
+                    AIMessage(
+                        content="",
+                        tool_calls=[
+                            {
+                                "name": "retrieve",
+                                "id": uuid4().hex,
+                                "args": {"query": "four"},
+                            }
+                        ],
+                    ),
+                    {"chunks": ["Text-only retry must not run."]},
+                ],
+            )
+            with (
+                patch("app.graph.rag_graph.embed_query", return_value=EMBEDDED),
+                patch(
+                    "app.graph.rag_graph.retrieve_top_k",
+                    side_effect=[
+                        copy.deepcopy(image_chunks),
+                        copy.deepcopy(image_chunks),
+                        copy.deepcopy(image_chunks),
+                    ],
+                ) as retrieve,
+            ):
+                with self.assertRaisesRegex(
+                    GenerationError, "tool after the search limit"
+                ):
+                    await self.graph(
+                        llm, use_cache=False, use_images=True
+                    ).run_turn(TurnInput(query="tool after budget with images"))
         self.assertEqual(retrieve.call_count, 3)
 
     async def test_public_graph_construction_is_facade_only(self):

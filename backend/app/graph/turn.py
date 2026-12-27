@@ -46,11 +46,27 @@ class Source(BaseModel):
     images: list[SourceImage] = Field(default_factory=list)
 
 
+CacheStatus = Literal["hit", "miss", "error", "skipped"]
+CacheWriteStatus = Literal["pending", "written", "skipped", "error"]
+CacheSkipReason = Literal[
+    "disabled",
+    "follow_up",
+    "invalid_payload",
+    "writes_disabled",
+    "no_embedding",
+    "no_chunks",
+    "retrieval_failed",
+    "fallback",
+    "empty_answer",
+    "abstention",
+]
+
+
 class CacheOutcome(BaseModel):
-    status: str
+    status: CacheStatus
     score: Optional[float] = None
-    write_status: str = "skipped"
-    skip_reason: Optional[str] = None
+    write_status: CacheWriteStatus = "skipped"
+    skip_reason: Optional[CacheSkipReason] = None
 
 
 class TurnResult(BaseModel):
@@ -69,6 +85,25 @@ class TurnResult(BaseModel):
             raise ValueError("A turn result requires a non-empty answer")
         return value
 
+    @property
+    def image_references(self) -> list[dict[str, Any]]:
+        """Image references in canonical source/image order."""
+        return [
+            {
+                "n": image.n,
+                "chunk_id": source.chunk_id,
+                "paper_id": source.paper_id,
+                "path": image.path,
+            }
+            for source in self.sources
+            for image in source.images
+        ]
+
+
+def serialize_sources(sources: list[Source]) -> list[dict[str, Any]]:
+    """JSON-ready canonical source payload shared by sources and done events."""
+    return [source.model_dump(mode="json") for source in sources]
+
 
 class SourcesEvent(BaseModel):
     name: Literal["sources"] = "sources"
@@ -77,7 +112,7 @@ class SourcesEvent(BaseModel):
 
 class TokenEvent(BaseModel):
     name: Literal["token"] = "token"
-    data: dict[str, Any]
+    data: dict[str, str]
 
 
 class ResetEvent(BaseModel):

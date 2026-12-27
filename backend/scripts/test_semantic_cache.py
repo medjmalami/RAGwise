@@ -3,29 +3,20 @@
 import asyncio
 import copy
 import math
-import os
 import tempfile
 import time
 import unittest
-from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
-from unittest.mock import AsyncMock, create_autospec, patch
-from uuid import uuid4
+from unittest.mock import AsyncMock, patch
 
 from langchain_core.callbacks import BaseCallbackHandler
-from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
-from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
-from langchain_core.outputs import ChatGenerationChunk
-from pydantic import Field
-from qdrant_client import QdrantClient
+from langchain_core.messages import AIMessage, ToolMessage
 from qdrant_client.http.models import QueryResponse
 from app.graph.rag_graph import (
     NO_DOCS_ANSWER,
     PARTIAL_SEARCH_ANSWER,
     SEARCH_FAILED_ANSWER,
-    build_rag_graph,
 )
 from app.graph.turn import (
     ResetEvent,
@@ -34,9 +25,7 @@ from app.graph.turn import (
     SourcesEvent,
     TokenEvent,
     TurnInput,
-    TurnResult,
 )
-from app.services.rerank import CohereReranker
 from app.services.retrieve_from_qdrant import QueryEmbedder, retrieve_top_k
 from app.services.semantic_cache import (
     CacheOptions,
@@ -44,146 +33,27 @@ from app.services.semantic_cache import (
     validate_payload,
     write_skip_reason,
 )
-from app.services.vision_llm import PathImageChatOpenAI
+from turn_test_helpers import (
+    CHUNKS,
+    EMBEDDED,
+    VECTOR,
+    CapturePrompts,
+    ScriptedImageChatModel,
+    ToolChatModel,
+    TurnGraphTestCase,
+    search,
+)
 
 QUERY = "What is the evidence?"
-VECTOR = [1.0] + [0.0] * 1023
-EMBEDDED = {"dense": VECTOR, "sparse": {"1": 0.5}}
-CHUNKS = [
-    {
-        "chunk_id": "c1",
-        "paper_id": "p1",
-        "text": "Evidence",
-        "score": 0.9,
-        "payload": {},
-    }
-]
 
 
 def turn_input(query=QUERY, *, top_k=5, **kwargs):
     return TurnInput(query=query, top_k=top_k, **kwargs)
 
 
-class ToolChatModel(FakeMessagesListChatModel):
-    def bind_tools(self, tools, **kwargs):
-        return self
-
-
-class ScriptedImageChatModel(PathImageChatOpenAI):
-    """PathImageChatOpenAI with scripted non-network responses."""
-
-    responses: list[Any] = Field(default_factory=list)
-    response_index: int = 0
-
-    def bind_tools(self, tools, **kwargs):
-        return self
-
-    def _next_response(self) -> Any:
-        item = self.responses[self.response_index]
-        self.response_index += 1
-        return item
-
-    async def ainvoke(self, input, config=None, **kwargs):
-        item = self._next_response()
-        if isinstance(item, Exception):
-            raise item
-        return item
-
-    async def astream(self, input, config=None, **kwargs):
-        item = self._next_response()
-        if isinstance(item, Exception):
-            raise item
-        if isinstance(item, AIMessage):
-            content = item.content if isinstance(item.content, str) else ""
-            for position, character in enumerate(content):
-                yield ChatGenerationChunk(
-                    message=AIMessageChunk(
-                        content=character,
-                        chunk_position="last" if position == len(content) - 1 else None,
-                    )
-                )
-            return
-        for piece in item.get("chunks", []):
-            yield AIMessageChunk(content=piece)
-        error = item.get("error")
-        if error is not None:
-            raise error
-
-
-def search(query=QUERY, **filters):
-    return AIMessage(
-        content="Provisional text that should never be sent to chat.",
-        tool_calls=[
-            {"name": "retrieve", "id": uuid4().hex, "args": {"query": query, **filters}}
-        ],
-    )
-
-
-class CapturePrompts(BaseCallbackHandler):
-    def __init__(self):
-        self.prompts = []
-
-    def on_chat_model_start(self, serialized, messages, **kwargs):
-        self.prompts.extend(messages)
-
-
-class CacheTests(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
-        telemetry = patch("app.graph.rag_graph.get_client")
-        telemetry.start()
-        self.addCleanup(telemetry.stop)
-        propagation = patch(
-            "app.graph.rag_graph.propagate_attributes",
-            side_effect=lambda **kw: nullcontext(),
-        )
-        propagation.start()
-        self.addCleanup(propagation.stop)
-        self.live = os.environ.get("RAGWISE_TEST_QDRANT_URL")
-        self.client = (
-            QdrantClient(url=self.live, timeout=2)
-            if self.live
-            else QdrantClient(":memory:")
-        )
-        self.cache = SemanticCache(
-            self.client, CacheOptions(collection="ragwise_cache_test_" + uuid4().hex)
-        )
-        await self.cache.initialize()
-        reranker = create_autospec(CohereReranker, instance=True)
-        reranker.model = "test"
-        self.rerank_mock: AsyncMock = reranker.rerank
-        self.rerank_mock.side_effect = lambda **kwargs: kwargs["chunks"]
-        self.reranker: CohereReranker = reranker
-        self.llm = ToolChatModel(responses=[search(), AIMessage(content="Supported answer [1].")])
-
-    async def asyncTearDown(self):
-        if self.live:
-            self.client.delete_collection(self.cache.options.collection)
-        self.client.close()
-
-    def graph(self, llm=None, **kwargs):
-        return build_rag_graph(
-            QueryEmbedder(),
-            self.client,
-            llm or self.llm,
-            self.reranker,
-            use_images=kwargs.pop("use_images", False),
-            cache=self.cache,
-            **kwargs,
-        )
-
-    async def collect(self, graph, turn, config=None):
-        events = []
-        result = None
-        async for item in graph.stream_turn(turn, config=config):
-            if isinstance(item, TurnResult):
-                self.assertIsNone(result)
-                result = item
-            else:
-                self.assertIsNone(result)
-                self.assertIn(type(item), (SourcesEvent, TokenEvent, ResetEvent))
-                events.append(item)
-        self.assertIsNotNone(result)
-        return events, result
+class CacheTests(TurnGraphTestCase):
+    collection_prefix = "ragwise_cache_test_"
+    default_answer = "Supported answer [1]."
 
     async def test_miss_hit_followup(self):
         graph = self.graph(use_cache=True)
@@ -426,7 +296,8 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         prompts = []
         calls_seen_by_model = []
 
-        class CapturePrompts(BaseCallbackHandler):
+        # Local callback also records retrieve-call count for prompt ordering.
+        class CapturePromptOrder(BaseCallbackHandler):
             def on_chat_model_start(self, serialized, messages, **kwargs):
                 prompts.extend(messages)
                 calls_seen_by_model.append(retrieve.call_count)
@@ -446,7 +317,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         ) as retrieve:
             result = await self.graph(use_cache=False).run_turn(
                 turn_input(),
-                config={"callbacks": [CapturePrompts()]},
+                config={"callbacks": [CapturePromptOrder()]},
             )
         self.assertEqual(calls_seen_by_model, [0, 1, 2, 3])
         self.assertEqual(retrieve.call_count, 3)

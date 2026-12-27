@@ -15,21 +15,28 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+BACKEND_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _example_settings() -> dict[str, str]:
+    values: dict[str, str] = {}
+    for raw_line in (BACKEND_ROOT / ".env.example").read_text().splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+            value = value[1:-1]
+        values[key.strip().upper()] = value
+    return values
+
+
 # Importing the evaluation modules builds Settings, which expects the same
-# variables as .env.  Placeholders keep these mock-only checks runnable in a
-# clean checkout; no service client is contacted.
-for _key, _value in {
-    "DATABASE_URL": "postgresql+asyncpg://postgres:postgres@localhost:5432/ragwise",
-    "LANGFUSE_SECRET_KEY": "langfuse-secret",
-    "LANGFUSE_PUBLIC_KEY": "langfuse-public",
-    "LANGFUSE_BASE_URL": "http://localhost:3000",
-    "COHERE_API_KEY": "cohere-secret",
-    "JWT_SECRET": "jwt-secret",
-    "OTEL_SERVICE_NAME": "ragwise-tests",
-    "LLM_BASE_URL": "http://localhost:11434/v1",
-    "LLM_API_KEY": "ollama",
-    "LLM_MODEL": "test-model",
-}.items():
+# variables as .env.  Load the tracked example values as placeholders so these
+# mock-only checks stay runnable in a clean checkout; no service client is
+# contacted.
+for _key, _value in _example_settings().items():
     os.environ.setdefault(_key, _value)
 
 from app.deepeval import evaluate_deepeval  # noqa: E402
@@ -43,8 +50,6 @@ from app.graph.turn import (  # noqa: E402
     TurnResult,
 )
 from app.ragas import evaluate_rag  # noqa: E402
-
-BACKEND_ROOT = Path(__file__).resolve().parent.parent
 
 
 def _turn_result(
@@ -327,6 +332,7 @@ class DeepEvalEvaluationCallerTests(unittest.IsolatedAsyncioTestCase):
                     ],
                     rewritten_query="standalone first",
                     rerank_fallback=False,
+                    image_fallback=True,
                 ),
                 _turn_result(
                     answer="Second answer [2].",
@@ -366,6 +372,7 @@ class DeepEvalEvaluationCallerTests(unittest.IsolatedAsyncioTestCase):
                     "paper_ids": ["p1", "p2"],
                     "rewritten_query": "standalone first",
                     "rerank_fallback": False,
+                    "image_fallback": True,
                     "images_used": [
                         {
                             "n": 1,
@@ -386,6 +393,7 @@ class DeepEvalEvaluationCallerTests(unittest.IsolatedAsyncioTestCase):
                     "paper_ids": ["p3"],
                     "rewritten_query": "standalone second",
                     "rerank_fallback": True,
+                    "image_fallback": False,
                     "images_used": [
                         {
                             "n": 2,
@@ -502,6 +510,7 @@ class DeepEvalEvaluationCallerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(assistant["paper_ids"], ["p9"])
         self.assertEqual(assistant["rewritten_query"], "recovered query")
         self.assertFalse(assistant["rerank_fallback"])
+        self.assertFalse(assistant["image_fallback"])
         self.assertEqual(assistant["images_used"], [])
         self.assertEqual(assistant["history_len"], 0)
 
@@ -541,6 +550,7 @@ class DeepEvalEvaluationCallerTests(unittest.IsolatedAsyncioTestCase):
                     "paper_ids": [],
                     "rewritten_query": "Failing question",
                     "rerank_fallback": True,
+                    "image_fallback": False,
                     "images_used": [],
                     "history_len": 0,
                 },
@@ -569,6 +579,7 @@ class DeepEvalEvaluationCallerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(assistant["content"], "")
         self.assertEqual(assistant["rewritten_query"], "Other question")
         self.assertTrue(assistant["rerank_fallback"])
+        self.assertFalse(assistant["image_fallback"])
         self.assertEqual(assistant["retrieval_context"], [])
         self.assertEqual(assistant["images_used"], [])
 

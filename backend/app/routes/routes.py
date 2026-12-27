@@ -14,8 +14,8 @@ from app.db.models import User
 from app.graph.turn import TurnRunner
 
 
-def get_rag_graph(request: Request) -> TurnRunner:
-    return request.app.state.rag_graph
+def get_turn_runner(request: Request) -> TurnRunner:
+    return request.app.state.turn_runner
 
 
 def get_title_llm(request: Request) -> BaseChatModel:
@@ -79,7 +79,7 @@ SSE_HEADERS = {
 )
 async def answer(
     request: QueryRequest,
-    runner: TurnRunner = Depends(get_rag_graph),
+    runner: TurnRunner = Depends(get_turn_runner),
     title_llm: BaseChatModel = Depends(get_title_llm),
     user: User = Depends(get_current_user),
     # Same dependency as get_current_user uses, so FastAPI hands both the

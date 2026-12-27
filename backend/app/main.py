@@ -84,7 +84,7 @@ async def lifespan(app: FastAPI):
         use_cache=cache is not None,
         cache=cache,
     )
-    app.state.rag_graph = runner
+    app.state.turn_runner = runner
 
     try:
         yield  # Server runs here, handling requests

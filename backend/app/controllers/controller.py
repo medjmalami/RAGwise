@@ -54,6 +54,7 @@ from app.graph.turn import (
     TurnInput,
     TurnResult,
     TurnRunner,
+    serialize_sources,
 )
 from app.services.conversation_service import (
     add_message,
@@ -312,9 +313,7 @@ async def _produce(
                 "conversation_id": ctx.conversation_id,
                 "title": title,
                 "answer": result.answer,
-                "sources": [
-                    source.model_dump(mode="json") for source in result.sources
-                ],
+                "sources": serialize_sources(result.sources),
             },
         )
 
