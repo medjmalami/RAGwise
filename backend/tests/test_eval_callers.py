@@ -10,16 +10,13 @@ import os
 import subprocess
 import sys
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-import pytest
-
-BACKEND_ROOT = Path(__file__).resolve().parent.parent
-
-from app.deepeval import evaluate_deepeval  # noqa: E402
-from app.graph.turn import (  # noqa: E402
+from app.deepeval import evaluate_deepeval
+from app.graph.turn import (
     CacheOutcome,
     GenerationError,
     HistoryMessage,
@@ -28,7 +25,9 @@ from app.graph.turn import (  # noqa: E402
     TurnInput,
     TurnResult,
 )
-from app.ragas import evaluate_rag  # noqa: E402
+from app.ragas import evaluate_rag
+
+BACKEND_ROOT = Path(__file__).resolve().parent.parent
 
 
 def _turn_result(
@@ -217,18 +216,19 @@ class _RecordingPropagation:
 
 
 class _FakeConversationSimulator:
-    script: list[str] = []
-
-    def __init__(self, *, model_callback, simulator_model, max_concurrent) -> None:
+    def __init__(
+        self, *, model_callback, simulator_model, max_concurrent, script
+    ) -> None:
         self.model_callback = model_callback
         self.using_native_model = False
         self.simulation_cost = None
+        self.script = list(script)
 
     async def _a_simulate_single_conversation(
         self, *, golden, max_user_simulations, index
     ):
         turns = []
-        for user_input in type(self).script:
+        for user_input in self.script:
             turns.append(SimpleNamespace(role="user", content=user_input, metadata={}))
             turns.append(
                 await self.model_callback(input=user_input, thread_id="thread-1")
@@ -247,20 +247,13 @@ def _deepeval_args(**overrides):
     return args
 
 
-@pytest.fixture(autouse=True)
-def _reset_conversation_simulator_script():
-    yield
-    _FakeConversationSimulator.script = []
-
-
 async def _run_deepeval_task(graph, args, script, item=None):
     propagation = _RecordingPropagation()
     handler = object()
-    _FakeConversationSimulator.script = list(script)
     with (
         patch(
             "deepeval.simulator.ConversationSimulator",
-            _FakeConversationSimulator,
+            partial(_FakeConversationSimulator, script=script),
         ),
         patch("langfuse.propagate_attributes", new=propagation),
         patch("langfuse.langchain.CallbackHandler", return_value=handler),

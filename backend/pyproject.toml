@@ -29,7 +29,6 @@ docling-slim = { git = "https://github.com/medjmalami/docling.git", rev = "2b63b
 dev = [
     { include-group = "test" },
     "beautifulsoup4>=4.15.0",
-    "deepeval>=4.3.2",
     "docling-ibm-models>=3.14.0",
     "docling-parse>=7.15.0",
     "docling-slim[convert-core,docling-parse,extract-core,feat-chunking,format-html,format-html-render,format-pdf-pypdfium2]",

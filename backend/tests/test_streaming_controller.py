@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
@@ -141,7 +141,7 @@ class FakeSessionFactory:
 
 
 @pytest.fixture
-def env():
+def llms():
     return SimpleNamespace(
         title_llm=SimpleNamespace(name="title-llm"),
         summary_llm=SimpleNamespace(name="summary-llm"),
@@ -184,16 +184,61 @@ def parse_frames(frames):
     return events
 
 
-async def collect_frames(env, ctx, runner):
+async def collect_frames(llms, ctx, runner):
     return [
         frame
         async for frame in controller.stream_rag_answer(
-            ctx, runner, env.title_llm, env.summary_llm
+            ctx, runner, llms.title_llm, llms.summary_llm
         )
     ]
 
 
-async def test_streams_events_sources_before_tokens_reset_and_canonical_done(env):
+@contextmanager
+def patched_controller(
+    *,
+    title=None,
+    title_target="generate_title",
+    persist=None,
+    handler=None,
+    patch_persist=True,
+):
+    """Patch common controller seams and expose their test doubles."""
+    persist_mock = AsyncMock() if persist is None else persist
+    handler = (
+        handler
+        if handler is not None
+        else SimpleNamespace(last_trace_id="trace")
+    )
+    propagate_calls = []
+
+    def propagate(**kwargs):
+        propagate_calls.append(kwargs)
+        return nullcontext()
+
+    title_patch = (
+        patch.object(controller, title_target, new=title)
+        if title is not None
+        else nullcontext()
+    )
+    persist_patch = (
+        patch.object(controller, "_persist_turn", new=persist_mock)
+        if patch_persist
+        else nullcontext()
+    )
+    with (
+        title_patch,
+        persist_patch,
+        patch.object(controller, "CallbackHandler", return_value=handler),
+        patch.object(controller, "propagate_attributes", side_effect=propagate),
+    ):
+        yield SimpleNamespace(
+            persist=persist_mock,
+            handler=handler,
+            propagate_calls=propagate_calls,
+        )
+
+
+async def test_streams_events_sources_before_tokens_reset_and_canonical_done(llms):
     event_source = make_source(chunk_id="event-chunk", text="Event source")
     result_source = make_source(
         chunk_id="result-chunk",
@@ -212,19 +257,12 @@ async def test_streams_events_sources_before_tokens_reset_and_canonical_done(env
     )
     assert isinstance(runner, TurnRunner)
     ctx = make_context(query="What is RAG?")
-    persist = AsyncMock()
     handler = SimpleNamespace(last_trace_id="trace-123")
-    with (
-        patch.object(
-            controller, "generate_title", new=AsyncMock(return_value="Generated title")
-        ),
-        patch.object(controller, "_persist_turn", new=persist),
-        patch.object(controller, "CallbackHandler", return_value=handler),
-        patch.object(
-            controller, "propagate_attributes", return_value=nullcontext()
-        ),
-    ):
-        frames = await collect_frames(env, ctx, runner)
+    with patched_controller(
+        title=AsyncMock(return_value="Generated title"),
+        handler=handler,
+    ) as mocks:
+        frames = await collect_frames(llms, ctx, runner)
 
     events = parse_frames(frames)
     event_names = [name for name, _ in events]
@@ -259,44 +297,35 @@ async def test_streams_events_sources_before_tokens_reset_and_canonical_done(env
     assert turn.top_k == 5
     assert runner.configs[0]["callbacks"] == [handler]
 
-    persist.assert_awaited_once()
-    kwargs = persist.await_args.kwargs
+    mocks.persist.assert_awaited_once()
+    kwargs = mocks.persist.await_args.kwargs
     assert kwargs["title"] == "Generated title"
     assert kwargs["answer"] == result.answer
     assert kwargs["sources"] == [result_source]
     assert kwargs["trace_id"] == "trace-123"
 
 
-async def test_generation_failure_maps_to_generation_detail_and_persists_nothing(env):
+async def test_generation_failure_maps_to_generation_detail_and_persists_nothing(llms):
     runner = FakeTurnRunner(
         events=[SourcesEvent(data=[])],
         error=GenerationError("model failed"),
     )
     ctx = make_context(existing_title="Existing")
-    persist = AsyncMock()
-    with (
-        patch.object(controller, "_make_title", new=AsyncMock(return_value="Title")),
-        patch.object(controller, "_persist_turn", new=persist),
-        patch.object(
-            controller,
-            "CallbackHandler",
-            return_value=SimpleNamespace(last_trace_id="trace"),
-        ),
-        patch.object(
-            controller, "propagate_attributes", return_value=nullcontext()
-        ),
-    ):
-        frames = await collect_frames(env, ctx, runner)
+    with patched_controller(
+        title=AsyncMock(return_value="Title"),
+        title_target="_make_title",
+    ) as mocks:
+        frames = await collect_frames(llms, ctx, runner)
 
     events = parse_frames(frames)
     assert events == [
         ("sources", []),
         ("error", {"detail": "LLM generation failed: model failed"}),
     ]
-    persist.assert_not_awaited()
+    mocks.persist.assert_not_awaited()
 
 
-async def test_persistence_failure_maps_to_save_detail_and_sends_no_done(env):
+async def test_persistence_failure_maps_to_save_detail_and_sends_no_done(llms):
     runner = FakeTurnRunner(
         events=[SourcesEvent(data=[]), TokenEvent(data={"text": "Hi"})],
         result=make_result(),
@@ -304,19 +333,14 @@ async def test_persistence_failure_maps_to_save_detail_and_sends_no_done(env):
     ctx = make_context(existing_title="Existing")
     persist = AsyncMock(side_effect=SQLAlchemyError("database unavailable"))
     with (
-        patch.object(controller, "_make_title", new=AsyncMock(return_value="Title")),
-        patch.object(controller, "_persist_turn", new=persist),
-        patch.object(
-            controller,
-            "CallbackHandler",
-            return_value=SimpleNamespace(last_trace_id="trace"),
-        ),
-        patch.object(
-            controller, "propagate_attributes", return_value=nullcontext()
+        patched_controller(
+            title=AsyncMock(return_value="Title"),
+            title_target="_make_title",
+            persist=persist,
         ),
         patch.object(controller.logger, "exception"),
     ):
-        frames = await collect_frames(env, ctx, runner)
+        frames = await collect_frames(llms, ctx, runner)
 
     events = parse_frames(frames)
     assert events[-1] == ("error", {"detail": "Failed to save conversation"})
@@ -324,37 +348,30 @@ async def test_persistence_failure_maps_to_save_detail_and_sends_no_done(env):
     persist.assert_awaited_once()
 
 
-async def test_unexpected_failure_maps_to_internal_error_and_persists_nothing(env):
+async def test_unexpected_failure_maps_to_internal_error_and_persists_nothing(llms):
     runner = FakeTurnRunner(
         events=[SourcesEvent(data=[])],
         error=RuntimeError("boom"),
     )
     ctx = make_context(existing_title="Existing")
-    persist = AsyncMock()
     with (
-        patch.object(controller, "_make_title", new=AsyncMock(return_value="Title")),
-        patch.object(controller, "_persist_turn", new=persist),
-        patch.object(
-            controller,
-            "CallbackHandler",
-            return_value=SimpleNamespace(last_trace_id="trace"),
-        ),
-        patch.object(
-            controller, "propagate_attributes", return_value=nullcontext()
-        ),
+        patched_controller(
+            title=AsyncMock(return_value="Title"),
+            title_target="_make_title",
+        ) as mocks,
         patch.object(controller.logger, "exception"),
     ):
-        frames = await collect_frames(env, ctx, runner)
+        frames = await collect_frames(llms, ctx, runner)
 
     events = parse_frames(frames)
     assert events == [
         ("sources", []),
         ("error", {"detail": "Internal error"}),
     ]
-    persist.assert_not_awaited()
+    mocks.persist.assert_not_awaited()
 
 
-async def test_title_fallback_is_emitted_and_persisted(env):
+async def test_title_fallback_is_emitted_and_persisted(llms):
     query = "  Explain   RAG\n please "
     expected_title = build_title(query)
     for mode in ("raises", "returns_none"):
@@ -363,25 +380,15 @@ async def test_title_fallback_is_emitted_and_persisted(env):
             result=make_result(),
         )
         ctx = make_context(query=query, existing_title=None)
-        persist = AsyncMock()
         if mode == "raises":
             title_mock = AsyncMock(side_effect=RuntimeError("title down"))
         else:
             title_mock = AsyncMock(return_value=None)
         with (
-            patch.object(controller, "generate_title", new=title_mock),
-            patch.object(controller, "_persist_turn", new=persist),
-            patch.object(
-                controller,
-                "CallbackHandler",
-                return_value=SimpleNamespace(last_trace_id="trace"),
-            ),
-            patch.object(
-                controller, "propagate_attributes", return_value=nullcontext()
-            ),
+            patched_controller(title=title_mock) as mocks,
             patch.object(controller.logger, "exception"),
         ):
-            frames = await collect_frames(env, ctx, runner)
+            frames = await collect_frames(llms, ctx, runner)
 
         events = parse_frames(frames)
         assert [data for name, data in events if name == "title"] == [
@@ -390,11 +397,11 @@ async def test_title_fallback_is_emitted_and_persisted(env):
         done = [data for name, data in events if name == "done"]
         assert len(done) == 1
         assert done[0]["title"] == expected_title
-        persist.assert_awaited_once()
-        assert persist.await_args.kwargs["title"] == expected_title
+        mocks.persist.assert_awaited_once()
+        assert mocks.persist.await_args.kwargs["title"] == expected_title
 
 
-async def test_title_generation_runs_in_parallel_with_the_turn_stream(env):
+async def test_title_generation_runs_in_parallel_with_the_turn_stream(llms):
     title_started = asyncio.Event()
     stream_started = asyncio.Event()
 
@@ -409,22 +416,8 @@ async def test_title_generation_runs_in_parallel_with_the_turn_stream(env):
         on_start=stream_started.set,
     )
     ctx = make_context(existing_title=None)
-    persist = AsyncMock()
-    with (
-        patch.object(
-            controller, "generate_title", new=AsyncMock(side_effect=title_impl)
-        ),
-        patch.object(controller, "_persist_turn", new=persist),
-        patch.object(
-            controller,
-            "CallbackHandler",
-            return_value=SimpleNamespace(last_trace_id="trace"),
-        ),
-        patch.object(
-            controller, "propagate_attributes", return_value=nullcontext()
-        ),
-    ):
-        frames = await asyncio.wait_for(collect_frames(env, ctx, runner), timeout=2)
+    with patched_controller(title=AsyncMock(side_effect=title_impl)):
+        frames = await asyncio.wait_for(collect_frames(llms, ctx, runner), timeout=2)
 
     events = parse_frames(frames)
     assert title_started.is_set()
@@ -436,7 +429,7 @@ async def test_title_generation_runs_in_parallel_with_the_turn_stream(env):
     assert events[-1][1]["title"] == "Parallel title"
 
 
-async def test_trace_metadata_resolved_top_k_compaction_and_trace_id(env):
+async def test_trace_metadata_resolved_top_k_compaction_and_trace_id(llms):
     history = [
         {
             "id": 10,
@@ -467,24 +460,16 @@ async def test_trace_metadata_resolved_top_k_compaction_and_trace_id(env):
         result=result,
     )
     handler = SimpleNamespace(last_trace_id="trace-456")
-    trace_calls = []
-
-    def fake_propagate(**kwargs):
-        trace_calls.append(kwargs)
-        return nullcontext()
-
     sessions = FakeSessionFactory()
     compact = AsyncMock(return_value=("Compacted summary", compacted_history))
-    persist = AsyncMock()
     with (
+        patched_controller(handler=handler) as mocks,
         patch.object(controller, "AsyncSessionLocal", new=sessions),
         patch.object(controller, "compact_history", new=compact),
-        patch.object(controller, "_persist_turn", new=persist),
-        patch.object(controller, "CallbackHandler", return_value=handler),
-        patch.object(controller, "propagate_attributes", side_effect=fake_propagate),
     ):
-        frames = await collect_frames(env, ctx, runner)
+        frames = await collect_frames(llms, ctx, runner)
 
+    trace_calls = mocks.propagate_calls
     events = parse_frames(frames)
     assert [name for name, _ in events] == ["sources", "token", "done"]
     assert events[-1][1]["title"] == "Existing title"
@@ -492,7 +477,7 @@ async def test_trace_metadata_resolved_top_k_compaction_and_trace_id(env):
     assert len(sessions.sessions) == 1
     compact.assert_awaited_once()
     compact_kwargs = compact.await_args.kwargs
-    assert compact.await_args.args[0] == env.summary_llm
+    assert compact.await_args.args[0] == llms.summary_llm
     assert compact.await_args.args[1] is sessions.sessions[0]
     assert compact_kwargs["conversation_id"] == ctx.conversation_id
     assert compact_kwargs["summary"] == "Old summary"
@@ -528,13 +513,13 @@ async def test_trace_metadata_resolved_top_k_compaction_and_trace_id(env):
         },
     }
     assert trace_calls[1]["metadata"]["top_k"] == "5"
-    persist.assert_awaited_once()
-    persist_kwargs = persist.await_args.kwargs
+    mocks.persist.assert_awaited_once()
+    persist_kwargs = mocks.persist.await_args.kwargs
     assert persist_kwargs["trace_id"] == "trace-456"
     assert persist_kwargs["sources"] == result.sources
 
 
-async def test_keepalive_comment_is_sent_while_waiting_for_first_event(env):
+async def test_keepalive_comment_is_sent_while_waiting_for_first_event(llms):
     gate = asyncio.Event()
     runner = FakeTurnRunner(
         events=[SourcesEvent(data=[]), TokenEvent(data={"text": "Hi"})],
@@ -542,22 +527,15 @@ async def test_keepalive_comment_is_sent_while_waiting_for_first_event(env):
         hold_before=gate,
     )
     ctx = make_context(existing_title="Existing")
-    persist = AsyncMock()
     with (
-        patch.object(controller, "_make_title", new=AsyncMock(return_value="Title")),
-        patch.object(controller, "_persist_turn", new=persist),
-        patch.object(
-            controller,
-            "CallbackHandler",
-            return_value=SimpleNamespace(last_trace_id="trace"),
-        ),
-        patch.object(
-            controller, "propagate_attributes", return_value=nullcontext()
-        ),
+        patched_controller(
+            title=AsyncMock(return_value="Title"),
+            title_target="_make_title",
+        ) as mocks,
         patch.object(controller, "KEEPALIVE_SECONDS", 0.01),
     ):
         agen = controller.stream_rag_answer(
-            ctx, runner, env.title_llm, env.summary_llm
+            ctx, runner, llms.title_llm, llms.summary_llm
         )
         first = await asyncio.wait_for(agen.__anext__(), timeout=1)
         assert first == ": keepalive\n\n"
@@ -566,10 +544,10 @@ async def test_keepalive_comment_is_sent_while_waiting_for_first_event(env):
 
     events = parse_frames(remaining)
     assert [name for name, _ in events] == ["sources", "token", "done"]
-    persist.assert_awaited_once()
+    mocks.persist.assert_awaited_once()
 
 
-async def test_cancellation_stops_producer_and_persists_nothing(env):
+async def test_cancellation_stops_producer_and_persists_nothing(llms):
     hold_after = asyncio.Event()
     runner = FakeTurnRunner(
         events=[SourcesEvent(data=[])],
@@ -577,21 +555,12 @@ async def test_cancellation_stops_producer_and_persists_nothing(env):
         hold_after=hold_after,
     )
     ctx = make_context(existing_title="Existing")
-    persist = AsyncMock()
-    with (
-        patch.object(controller, "_make_title", new=AsyncMock(return_value="Title")),
-        patch.object(controller, "_persist_turn", new=persist),
-        patch.object(
-            controller,
-            "CallbackHandler",
-            return_value=SimpleNamespace(last_trace_id="trace"),
-        ),
-        patch.object(
-            controller, "propagate_attributes", return_value=nullcontext()
-        ),
-    ):
+    with patched_controller(
+        title=AsyncMock(return_value="Title"),
+        title_target="_make_title",
+    ) as mocks:
         agen = controller.stream_rag_answer(
-            ctx, runner, env.title_llm, env.summary_llm
+            ctx, runner, llms.title_llm, llms.summary_llm
         )
         first = await asyncio.wait_for(agen.__anext__(), timeout=1)
         assert parse_frames([first]) == [("sources", [])]
@@ -600,10 +569,10 @@ async def test_cancellation_stops_producer_and_persists_nothing(env):
         await asyncio.wait_for(runner.cancelled.wait(), timeout=1)
         await asyncio.sleep(0)
 
-    persist.assert_not_awaited()
+    mocks.persist.assert_not_awaited()
 
 
-async def test_done_is_emitted_after_single_transaction_commit(env):
+async def test_done_is_emitted_after_single_transaction_commit(llms):
     source = make_source(
         chunk_id="stored-1",
         paper_id="paper-9",
@@ -634,28 +603,22 @@ async def test_done_is_emitted_after_single_transaction_commit(env):
 
     async def consume():
         async for frame in controller.stream_rag_answer(
-            ctx, runner, env.title_llm, env.summary_llm
+            ctx, runner, llms.title_llm, llms.summary_llm
         ):
             frames.append(frame)
 
     with (
+        patched_controller(
+            title=AsyncMock(return_value="Turn title"),
+            handler=SimpleNamespace(last_trace_id="trace-789"),
+            patch_persist=False,
+        ),
         patch.object(controller, "AsyncSessionLocal", new=sessions),
         patch.object(
             controller, "create_conversation", new=create_conversation
         ),
         patch.object(controller, "add_message", new=add_message),
         patch.object(controller, "touch_conversation", new=touch_conversation),
-        patch.object(
-            controller, "generate_title", new=AsyncMock(return_value="Turn title")
-        ),
-        patch.object(
-            controller,
-            "CallbackHandler",
-            return_value=SimpleNamespace(last_trace_id="trace-789"),
-        ),
-        patch.object(
-            controller, "propagate_attributes", return_value=nullcontext()
-        ),
     ):
         consumer = asyncio.create_task(consume())
         await asyncio.wait_for(commit_started.wait(), timeout=2)
