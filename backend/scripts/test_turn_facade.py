@@ -260,6 +260,40 @@ class TurnContractTests(unittest.TestCase):
             [],
         )
 
+    def test_cache_outcome_and_token_payload_reject_invalid_values(self):
+        for status in ("hit", "miss", "error", "skipped"):
+            self.assertEqual(CacheOutcome(status=status).status, status)
+        for write_status in ("pending", "written", "skipped", "error"):
+            outcome = CacheOutcome(status="miss", write_status=write_status)
+            self.assertEqual(outcome.write_status, write_status)
+        for skip_reason in (
+            "disabled",
+            "follow_up",
+            "invalid_payload",
+            "writes_disabled",
+            "no_embedding",
+            "no_chunks",
+            "retrieval_failed",
+            "fallback",
+            "empty_answer",
+            "abstention",
+        ):
+            outcome = CacheOutcome(status="skipped", skip_reason=skip_reason)
+            self.assertEqual(outcome.skip_reason, skip_reason)
+        self.assertIsNone(
+            CacheOutcome(status="skipped", skip_reason=None).skip_reason
+        )
+        for kwargs in (
+            {"status": "unknown"},
+            {"status": "hit", "write_status": "unknown"},
+            {"status": "skipped", "skip_reason": "unknown"},
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValidationError):
+                CacheOutcome(**kwargs)
+        self.assertEqual(TokenEvent(data={"text": "ok"}).data, {"text": "ok"})
+        with self.assertRaises(ValidationError):
+            TokenEvent(data={"text": 1})
+
     def test_cache_outcome_turn_result_and_generation_error(self):
         cache = CacheOutcome(
             status="hit",

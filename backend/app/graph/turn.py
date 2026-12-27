@@ -46,11 +46,27 @@ class Source(BaseModel):
     images: list[SourceImage] = Field(default_factory=list)
 
 
+CacheStatus = Literal["hit", "miss", "error", "skipped"]
+CacheWriteStatus = Literal["pending", "written", "skipped", "error"]
+CacheSkipReason = Literal[
+    "disabled",
+    "follow_up",
+    "invalid_payload",
+    "writes_disabled",
+    "no_embedding",
+    "no_chunks",
+    "retrieval_failed",
+    "fallback",
+    "empty_answer",
+    "abstention",
+]
+
+
 class CacheOutcome(BaseModel):
-    status: str
+    status: CacheStatus
     score: Optional[float] = None
-    write_status: str = "skipped"
-    skip_reason: Optional[str] = None
+    write_status: CacheWriteStatus = "skipped"
+    skip_reason: Optional[CacheSkipReason] = None
 
 
 class TurnResult(BaseModel):
@@ -96,7 +112,7 @@ class SourcesEvent(BaseModel):
 
 class TokenEvent(BaseModel):
     name: Literal["token"] = "token"
-    data: dict[str, Any]
+    data: dict[str, str]
 
 
 class ResetEvent(BaseModel):
