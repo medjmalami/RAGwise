@@ -327,6 +327,7 @@ class DeepEvalEvaluationCallerTests(unittest.IsolatedAsyncioTestCase):
                     ],
                     rewritten_query="standalone first",
                     rerank_fallback=False,
+                    image_fallback=True,
                 ),
                 _turn_result(
                     answer="Second answer [2].",
@@ -366,6 +367,7 @@ class DeepEvalEvaluationCallerTests(unittest.IsolatedAsyncioTestCase):
                     "paper_ids": ["p1", "p2"],
                     "rewritten_query": "standalone first",
                     "rerank_fallback": False,
+                    "image_fallback": True,
                     "images_used": [
                         {
                             "n": 1,
@@ -386,6 +388,7 @@ class DeepEvalEvaluationCallerTests(unittest.IsolatedAsyncioTestCase):
                     "paper_ids": ["p3"],
                     "rewritten_query": "standalone second",
                     "rerank_fallback": True,
+                    "image_fallback": False,
                     "images_used": [
                         {
                             "n": 2,
@@ -502,6 +505,7 @@ class DeepEvalEvaluationCallerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(assistant["paper_ids"], ["p9"])
         self.assertEqual(assistant["rewritten_query"], "recovered query")
         self.assertFalse(assistant["rerank_fallback"])
+        self.assertFalse(assistant["image_fallback"])
         self.assertEqual(assistant["images_used"], [])
         self.assertEqual(assistant["history_len"], 0)
 
@@ -541,6 +545,7 @@ class DeepEvalEvaluationCallerTests(unittest.IsolatedAsyncioTestCase):
                     "paper_ids": [],
                     "rewritten_query": "Failing question",
                     "rerank_fallback": True,
+                    "image_fallback": False,
                     "images_used": [],
                     "history_len": 0,
                 },
@@ -569,6 +574,7 @@ class DeepEvalEvaluationCallerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(assistant["content"], "")
         self.assertEqual(assistant["rewritten_query"], "Other question")
         self.assertTrue(assistant["rerank_fallback"])
+        self.assertFalse(assistant["image_fallback"])
         self.assertEqual(assistant["retrieval_context"], [])
         self.assertEqual(assistant["images_used"], [])
 

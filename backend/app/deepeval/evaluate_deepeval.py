@@ -300,6 +300,7 @@ def _serialize_test_case(
                     "paper_ids": list(detail.get("paper_ids", [])),
                     "rewritten_query": detail.get("rewritten_query"),
                     "rerank_fallback": bool(detail.get("rerank_fallback", False)),
+                    "image_fallback": bool(detail.get("image_fallback", False)),
                     "images_used": list(detail.get("images_used", [])),
                     "history_len": detail.get("history_len"),
                 }
@@ -406,11 +407,13 @@ def make_task(
                 answer = ""
                 rewritten_query = user_input
                 rerank_fallback = True
+                image_fallback = False
                 sources: list[Source] = []
             else:
                 answer = result.answer
                 rewritten_query = result.rewritten_query
                 rerank_fallback = result.rerank_fallback
+                image_fallback = result.image_fallback
                 sources = result.sources
 
             history.append(HistoryMessage(role="user", content=user_input))
@@ -422,6 +425,7 @@ def make_task(
                     "contexts": [source.text or "" for source in sources],
                     "rewritten_query": rewritten_query,
                     "rerank_fallback": bool(rerank_fallback),
+                    "image_fallback": bool(image_fallback),
                     "images_used": [
                         {
                             "n": image.n,
