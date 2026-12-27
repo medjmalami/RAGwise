@@ -21,7 +21,7 @@ from app.graph.turn import (
 )
 from app.services.rerank import CohereReranker
 from app.services.retrieve_from_qdrant import QueryEmbedder
-from app.services.semantic_cache import CacheOptions, SemanticCache
+from app.services.semantic_cache import SemanticCache
 from app.services.vision_llm import PathImageChatOpenAI
 
 VECTOR = [1.0] + [0.0] * 1023
@@ -130,11 +130,9 @@ class TurnGraphHarness:
         *,
         client: QdrantClient,
         cache: SemanticCache,
-        live: str | None,
     ) -> None:
         self.client = client
         self.cache = cache
-        self.live = live
         reranker = create_autospec(CohereReranker, instance=True)
         reranker.model = "test"
         self.rerank_mock: AsyncMock = reranker.rerank
@@ -168,10 +166,3 @@ class TurnGraphHarness:
                 events.append(item)
         assert result is not None
         return events, result
-
-
-def make_cache(client: QdrantClient) -> SemanticCache:
-    return SemanticCache(
-        client,
-        CacheOptions(collection=f"{TurnGraphHarness.collection_prefix}{uuid4().hex}"),
-    )

@@ -1,8 +1,9 @@
 """Focused checks for the semantic cache benchmark's typed turn usage."""
 
 import copy
-from contextlib import nullcontext
+from dataclasses import dataclass
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -27,17 +28,38 @@ from tests.helpers import CHUNKS, ToolChatModel, search
 class FakeReranker:
     model = "test"
 
-    def __init__(self):
-        self.wait_calls = 0
-
     async def wait(self):
-        self.wait_calls += 1
+        pass
 
     async def rerank(self, query, chunks, top_n, min_score=None):
         return [
             {**chunk, "retrieval_score": chunk["score"], "score": 0.8}
             for chunk in chunks[:top_n]
         ]
+
+
+@dataclass(frozen=True)
+class CacheCase:
+    """A semantic-cache benchmark dataset item."""
+
+    id: str
+    expected_output: str
+    seed_query: str
+    probe_query: str
+    condition: dict[str, Any] | None = None
+    group: str | None = None
+
+    @property
+    def metadata(self) -> dict[str, Any]:
+        return {"id": self.id, "category": "cache", "group": self.group}
+
+    @property
+    def input(self) -> dict[str, Any]:
+        return {
+            "seed_query": self.seed_query,
+            "probe_query": self.probe_query,
+            "condition": self.condition,
+        }
 
 
 class _Harness:
@@ -59,18 +81,6 @@ class _Harness:
             self.reranker,
             use_images=False,
             **kwargs,
-        )
-
-    def item(self, case_id, expected, seed_query, probe_query, condition=None, group=None):
-        return SimpleNamespace(
-            id=case_id,
-            metadata={"id": case_id, "category": "cache", "group": group},
-            expected_output=expected,
-            input={
-                "seed_query": seed_query,
-                "probe_query": probe_query,
-                "condition": condition,
-            },
         )
 
     async def run_case(self, item):
@@ -109,22 +119,13 @@ class _Harness:
 
 
 @pytest.fixture
-async def harness():
-    telemetry = patch("app.graph.rag_graph.get_client")
-    telemetry.start()
-    propagation = patch(
-        "app.graph.rag_graph.propagate_attributes",
-        side_effect=lambda **kw: nullcontext(),
-    )
-    propagation.start()
+def harness(patched_graph_telemetry):
     client = QdrantClient(":memory:")
     reranker = FakeReranker()
     try:
         yield _Harness(client, reranker)
     finally:
         client.close()
-        propagation.stop()
-        telemetry.stop()
 
 
 async def test_invoke_uses_typed_turn_and_preserves_timing():
@@ -182,7 +183,7 @@ async def test_invoke_uses_typed_turn_and_preserves_timing():
 
 async def test_exact_hit_and_mismatched_hit_verdicts(harness):
     passed = await harness.run_case(
-        harness.item("hit-1", "hit", "same question", "same question")
+        CacheCase("hit-1", "hit", "same question", "same question")
     )
     assert passed["verdict"] == "passed"
     assert passed["observed"] == "hit"
@@ -194,7 +195,7 @@ async def test_exact_hit_and_mismatched_hit_verdicts(harness):
     assert "cache_off_ms" in passed
 
     failed = await harness.run_case(
-        harness.item("hit-2", "hit", "first question", "different question")
+        CacheCase("hit-2", "hit", "first question", "different question")
     )
     assert failed["verdict"] == "failed"
     assert failed["observed"] == "miss"
@@ -202,26 +203,26 @@ async def test_exact_hit_and_mismatched_hit_verdicts(harness):
 
 async def test_exact_miss_boundary_and_guardrail_verdicts(harness):
     missed = await harness.run_case(
-        harness.item("miss-1", "miss", "seed question", "probe question")
+        CacheCase("miss-1", "miss", "seed question", "probe question")
     )
     assert missed["verdict"] == "passed"
     assert missed["observed"] == "miss"
     assert missed["seed_write_status"] == "written"
 
     boundary_miss = await harness.run_case(
-        harness.item("boundary-1", "boundary", "seed question", "probe question")
+        CacheCase("boundary-1", "boundary", "seed question", "probe question")
     )
     assert boundary_miss["verdict"] == "observed"
     assert boundary_miss["observed"] == "miss"
 
     boundary_hit = await harness.run_case(
-        harness.item("boundary-2", "boundary", "same question", "same question")
+        CacheCase("boundary-2", "boundary", "same question", "same question")
     )
     assert boundary_hit["verdict"] == "observed"
     assert boundary_hit["observed"] == "hit"
 
     guardrail = await harness.run_case(
-        harness.item(
+        CacheCase(
             "guardrail-1",
             "hit",
             "unused seed",
@@ -235,7 +236,7 @@ async def test_exact_miss_boundary_and_guardrail_verdicts(harness):
 
 async def test_expired_version_and_followup_cases(harness):
     expired = await harness.run_case(
-        harness.item(
+        CacheCase(
             "expired-1",
             "miss",
             "same question",
@@ -247,7 +248,7 @@ async def test_expired_version_and_followup_cases(harness):
     assert expired["observed"] == "miss"
 
     version_changed = await harness.run_case(
-        harness.item(
+        CacheCase(
             "version-1",
             "miss",
             "same question",
@@ -259,7 +260,7 @@ async def test_expired_version_and_followup_cases(harness):
     assert version_changed["observed"] == "miss"
 
     follow_up = await harness.run_case(
-        harness.item(
+        CacheCase(
             "followup-1",
             "miss",
             "same question",
@@ -274,7 +275,7 @@ async def test_expired_version_and_followup_cases(harness):
 
 async def test_cache_read_error_and_empty_seed_skip(harness):
     read_error = await harness.run_case(
-        harness.item(
+        CacheCase(
             "read-error-1",
             "miss_no_error",
             "same question",
@@ -286,7 +287,7 @@ async def test_cache_read_error_and_empty_seed_skip(harness):
     assert read_error["observed"] == "error"
 
     empty_seed = await harness.run_case(
-        harness.item(
+        CacheCase(
             "empty-seed-1",
             "miss",
             "empty seed question",
@@ -332,7 +333,7 @@ async def test_make_task_reads_typed_cache_outcomes_and_answer(harness):
         result = seed_result if phase == "seed" else probe_results[phase]
         return result, 1.0
 
-    item = harness.item(
+    item = CacheCase(
         "typed-1",
         "miss",
         "seed question",

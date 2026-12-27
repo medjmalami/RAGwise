@@ -332,15 +332,16 @@ async def test_rejected_tool_requests_consume_attempts_and_preserve_evidence(
 async def test_sequential_searches_keep_queries_and_results_in_model_context(
     turn_graph,
 ):
-    prompts = []
     calls_seen_by_model = []
 
-    # Local callback also records retrieve-call count for prompt ordering.
-    class CapturePromptOrder(BaseCallbackHandler):
+    # CapturePrompts records the prompts; this subclass also notes the
+    # retrieve-call count seen at each model start.
+    class CapturePromptOrder(CapturePrompts):
         def on_chat_model_start(self, serialized, messages, **kwargs):
-            prompts.extend(messages)
+            super().on_chat_model_start(serialized, messages, **kwargs)
             calls_seen_by_model.append(retrieve.call_count)
 
+    capture = CapturePromptOrder()
     turn_graph.llm = ToolChatModel(
         responses=[
             search("broad query"),
@@ -360,8 +361,9 @@ async def test_sequential_searches_keep_queries_and_results_in_model_context(
     ) as retrieve:
         result = await turn_graph.graph(use_cache=False).run_turn(
             turn_input(),
-            config={"callbacks": [CapturePromptOrder()]},
+            config={"callbacks": [capture]},
         )
+    prompts = capture.prompts
     assert calls_seen_by_model == [0, 1, 2, 3]
     assert retrieve.call_count == 3
     calls = [call.kwargs for call in retrieve.call_args_list]

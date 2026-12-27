@@ -114,7 +114,8 @@ The backend sends sources and answer text to the UI through Server-Sent Events a
 | `backend/app/ragas/`             | Dataset preparation and RAGAS evaluation utilities                                          |
 | `backend/app/deepeval/`          | Conversational golden generation and DeepEval evaluation                                    |
 | `backend/app/cache/`             | Semantic-cache testset upload and benchmark                                                 |
-| `backend/scripts/`               | Qdrant provisioning and smoke/regression scripts                                            |
+| `backend/scripts/`               | Qdrant collection provisioning and LLM smoke/probe scripts                                  |
+| `backend/tests/`                 | Pytest regression suite, shared fakes, and fixtures                                         |
 | `backend/alembic/`               | PostgreSQL schema migrations                                                                |
 | `frontend/`                      | Next.js chat and account UI                                                                 |
 | `docker-compose.yml`             | Local PostgreSQL and Qdrant services                                                        |
