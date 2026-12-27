@@ -6,7 +6,7 @@ Flow of one request
    query and the conversation, loads history, ends the read transaction. Errors
    here are normal HTTP errors (400 / 404).
 2. `stream_rag_answer` returns the SSE body. A producer task does the real work
-   (compaction -> graph -> persistence) and pushes events into a queue; the
+   (compaction -> turn runner -> persistence) and pushes events into a queue; the
    generator only reads the queue. The producer is a separate task so the
    Langfuse/OpenTelemetry `with propagate_attributes(...)` blocks always enter
    and exit in the same task, even if the client disconnects mid-stream.
@@ -14,10 +14,11 @@ Flow of one request
 Events (all `data:` payloads are JSON)
 --------------------------------------
 title    {"title": str}                       new conversations only
-sources  [{score, chunk_id, paper_id, text, payload, images}]   final evidence
-token    {"text": str}                        generate node only
+sources  [{score, retrieval_score, hybrid_rank, chunk_id, paper_id, text, payload, images}]
+token    {"text": str}                        streamed answer text
 reset    {}                                   image-fallback retry: drop partial text
-done     {"conversation_id", "title", "answer"}  sent AFTER the DB commit; `answer`
+done     {"conversation_id", "title", "answer", "sources"}
+                                              sent AFTER the DB commit; `answer`
                                               is authoritative (replace streamed text)
 error    {"detail": str}                      terminal; nothing was saved
 ": keepalive" comment every KEEPALIVE_SECONDS while waiting.
@@ -29,7 +30,7 @@ import asyncio
 import json
 import logging
 from dataclasses import dataclass
-from typing import Any, AsyncIterator, Callable, Optional, cast
+from typing import Any, AsyncIterator, Callable, Optional
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
@@ -38,13 +39,18 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models import BaseChatModel
 from langfuse import propagate_attributes
 from langfuse.langchain import CallbackHandler
-from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.db import AsyncSessionLocal
 from app.db.models import MessageRole
-from app.graph.rag_graph import GenerationError, RetrievalError
+from app.graph.turn import (
+    GenerationError,
+    Source,
+    TurnInput,
+    TurnResult,
+    TurnRunner,
+)
 from app.services.conversation_service import (
     add_message,
     build_title,
@@ -54,13 +60,11 @@ from app.services.conversation_service import (
     slim_sources,
     touch_conversation,
 )
-from app.services.arxiv_metadata import arxiv_display_metadata
 from app.services.summary_service import compact_history
 from app.services.title_service import generate_title
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_TOP_K = 5
 KEEPALIVE_SECONDS = 15
 
 _END = object()  # queue sentinel
@@ -75,21 +79,6 @@ def sse(event: str, data: Any) -> str:
     the framing."""
     payload = json.dumps(jsonable_encoder(data), ensure_ascii=False)
     return f"event: {event}\ndata: {payload}\n\n"
-
-
-def _public_source(c: dict) -> dict:
-    """Same shape the old QueryResponse.sources (SourceItem) exposed."""
-    payload = dict(c.get("payload") or {})
-    display_metadata = arxiv_display_metadata(c.get("paper_id"))
-    for key, value in display_metadata.items():
-        payload.setdefault(key, value)
-    return {
-        "score": c.get("score"),
-        "chunk_id": c.get("chunk_id"),
-        "paper_id": c.get("paper_id"),
-        "text": c.get("text"),
-        "payload": payload,
-    }
 
 
 # ---------------------------------------------------------------------------
@@ -173,17 +162,16 @@ async def _make_title(llm: BaseChatModel, query: str, emit: Emit) -> str:
     return title
 
 
-async def _stream_graph(
+async def _stream_turn(
     ctx: TurnContext,
-    graph: CompiledStateGraph,
+    runner: TurnRunner,
     handler: BaseCallbackHandler,
     summary: Optional[str],
     history: list[dict],
     emit: Emit,
-) -> tuple[list[dict], str]:
-    chunks: list[dict] = []
-    answer: Optional[str] = None
-    sources_sent = False
+) -> TurnResult:
+    turn = TurnInput(query=ctx.query, history=history, summary=summary)
+    result: Optional[TurnResult] = None
 
     with propagate_attributes(
         trace_name="rag-answer",
@@ -191,67 +179,21 @@ async def _stream_graph(
         session_id=str(ctx.conversation_id),
         tags=["rag"],
         metadata={
-            "top_k": str(DEFAULT_TOP_K),
-            "history_len": str(len(history)),
-            "has_summary": str(bool(summary)).lower(),
+            "top_k": str(turn.top_k),
+            "history_len": str(len(turn.history)),
+            "has_summary": str(bool(turn.summary)).lower(),
             "streaming": "true",
         },
     ):
-        async for part in graph.astream(
-            {
-                "query": ctx.query,
-                "top_k": DEFAULT_TOP_K,
-                "history": history,
-                "history_summary": summary,
-            },
-            config={"callbacks": [handler]},
-            stream_mode=["custom", "updates"],
-        ):
-            # With a list of stream modes each item is a (mode, data) tuple, but
-            # astream is typed as `dict | Any`, so the checker would otherwise
-            # infer `data` as str.
-            mode, data = cast(tuple[str, Any], part)
-            if mode == "custom":
-                if data["event"] == "reset":
-                    emit("reset", {})
-                elif data["event"] == "token":
-                    if not sources_sent:
-                        emit("sources", [_public_source(chunk) for chunk in chunks])
-                        sources_sent = True
-                    emit("token", {"text": data["text"]})
+        async for item in runner.stream_turn(turn, config={"callbacks": [handler]}):
+            if isinstance(item, TurnResult):
+                result = item
+            else:
+                emit(item.name, item.data)
 
-            elif mode == "updates":
-                for node, update in data.items():
-                    if not isinstance(update, dict):
-                        continue
-                    if node == "retrieve":
-                        chunks = update.get("chunks") or []
-                    elif (node == "generate" and "answer" in update) or (
-                        node == "read_cache" and update.get("cache_status") == "hit"
-                    ):
-                        answer = update["answer"]
-                        chunks = [
-                            {
-                                **chunk,
-                                "images": [
-                                    {"path": image["path"], "n": image["n"]}
-                                    for image in update.get("images_used", [])
-                                    if image["chunk_id"] == chunk.get("chunk_id")
-                                ],
-                            }
-                            for chunk in update["chunks"]
-                        ]
-                        if not sources_sent or update.get("images_used"):
-                            emit("sources", [
-                                {**_public_source(chunk), "images": chunk["images"]}
-                                for chunk in chunks
-                            ])
-                        if not update.get("answer_streamed"):
-                            emit("token", {"text": answer})
-
-    if answer is None:
-        raise GenerationError("The graph finished without producing an answer")
-    return chunks, answer
+    if result is None:
+        raise RuntimeError("The turn runner finished without a TurnResult")
+    return result
 
 
 async def _persist_turn(
@@ -259,7 +201,7 @@ async def _persist_turn(
     *,
     title: str,
     answer: str,
-    chunks: list[dict],
+    sources: list[Source],
     trace_id: Optional[str],
 ) -> None:
     """One transaction per turn: [conversation +] user message + assistant message.
@@ -284,7 +226,7 @@ async def _persist_turn(
             conversation_id=ctx.conversation_id,
             role=MessageRole.assistant,
             content=answer,
-            sources=slim_sources(chunks),
+            sources=slim_sources(sources),
             trace_id=trace_id,
         )
         if not ctx.is_new:
@@ -295,7 +237,7 @@ async def _persist_turn(
 
 async def _produce(
     ctx: TurnContext,
-    graph: CompiledStateGraph,
+    runner: TurnRunner,
     title_llm: BaseChatModel,
     summary_llm: BaseChatModel,
     queue: "asyncio.Queue[Any]",
@@ -332,9 +274,7 @@ async def _produce(
         if ctx.is_new:
             title_task = asyncio.create_task(_make_title(title_llm, ctx.query, emit))
 
-        chunks, answer = await _stream_graph(
-            ctx, graph, handler, summary, history, emit
-        )
+        result = await _stream_turn(ctx, runner, handler, summary, history, emit)
 
         title = (
             await title_task if title_task is not None else (ctx.existing_title or "")
@@ -351,7 +291,11 @@ async def _produce(
 
         try:
             await _persist_turn(
-                ctx, title=title, answer=answer, chunks=chunks, trace_id=trace_id
+                ctx,
+                title=title,
+                answer=result.answer,
+                sources=result.sources,
+                trace_id=trace_id,
             )
         except SQLAlchemyError:
             logger.exception("Failed to persist conversation %s", ctx.conversation_id)
@@ -363,16 +307,16 @@ async def _produce(
             {
                 "conversation_id": ctx.conversation_id,
                 "title": title,
-                "answer": answer,
-                "sources": [{**_public_source(c), "images": c.get("images", [])} for c in chunks],
+                "answer": result.answer,
+                "sources": [
+                    source.model_dump(mode="json") for source in result.sources
+                ],
             },
         )
 
     except asyncio.CancelledError:
         logger.info("Stream cancelled (client disconnected?): %s", ctx.conversation_id)
         raise
-    except RetrievalError as e:
-        emit("error", {"detail": f"Retrieval failed: {e}"})
     except GenerationError as e:
         emit("error", {"detail": f"LLM generation failed: {e}"})
     except Exception:
@@ -389,12 +333,12 @@ async def _produce(
 # ---------------------------------------------------------------------------
 async def stream_rag_answer(
     ctx: TurnContext,
-    graph: CompiledStateGraph,
+    runner: TurnRunner,
     title_llm: BaseChatModel,
     summary_llm: BaseChatModel,
 ) -> AsyncIterator[str]:
     queue: asyncio.Queue[Any] = asyncio.Queue()
-    producer = asyncio.create_task(_produce(ctx, graph, title_llm, summary_llm, queue))
+    producer = asyncio.create_task(_produce(ctx, runner, title_llm, summary_llm, queue))
     try:
         while True:
             try:

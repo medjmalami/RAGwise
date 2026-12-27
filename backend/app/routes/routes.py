@@ -4,7 +4,6 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 from langchain_core.language_models import BaseChatModel
-from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,9 +11,10 @@ from app.auth.dependencies import get_current_user
 from app.controllers.controller import prepare_turn, stream_rag_answer
 from app.db.db import get_session
 from app.db.models import User
+from app.graph.turn import TurnRunner
 
 
-def get_rag_graph(request: Request) -> CompiledStateGraph:
+def get_rag_graph(request: Request) -> TurnRunner:
     return request.app.state.rag_graph
 
 
@@ -60,7 +60,8 @@ SSE_HEADERS = {
             "description": (
                 "Server-Sent Events stream. Events (JSON `data`): "
                 "`title` {title} (new conversations only); "
-                "`sources` [{score, chunk_id, paper_id, text, payload, images}]; "
+                "`sources` [{score, retrieval_score, hybrid_rank, chunk_id, "
+                "paper_id, text, payload, images}]; "
                 "`token` {text}; "
                 "`reset` {} (discard the text streamed so far); "
                 "`done` {conversation_id, title, answer, sources} (sent after the turn is "
@@ -76,7 +77,7 @@ SSE_HEADERS = {
 )
 async def answer(
     request: QueryRequest,
-    graph: CompiledStateGraph = Depends(get_rag_graph),
+    runner: TurnRunner = Depends(get_rag_graph),
     title_llm: BaseChatModel = Depends(get_title_llm),
     user: User = Depends(get_current_user),
     # Same dependency as get_current_user uses, so FastAPI hands both the
@@ -93,7 +94,7 @@ async def answer(
         db=db,
     )
     return StreamingResponse(
-        stream_rag_answer(ctx, graph, title_llm, summary_llm),
+        stream_rag_answer(ctx, runner, title_llm, summary_llm),
         media_type="text/event-stream",
         headers=SSE_HEADERS,
     )

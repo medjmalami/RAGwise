@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.conversations.routes.conversation_routes import get_image
 from app.db.models import User
+from app.graph.turn import Source, SourceImage
 from app.services.conversation_service import slim_sources
 
 
@@ -59,10 +60,43 @@ class ImageAccessTests(unittest.IsolatedAsyncioTestCase):
                         await get_image(uuid4(), self.request, path, self.user, self.db)
                     self.assertEqual(error.exception.status_code, 404)
 
-    def test_image_references_persist_and_legacy_sources_default_empty(self):
-        images = [{"path": "paper/figure.png", "n": 1}]
-        self.assertEqual(slim_sources([{"images": images}])[0]["images"], images)
-        self.assertEqual(slim_sources([{}])[0]["images"], [])
+    def test_canonical_sources_project_to_unchanged_slim_shape(self):
+        source = Source(
+            score=0.82,
+            retrieval_score=0.5,
+            hybrid_rank=2,
+            chunk_id="chunk-1",
+            paper_id="paper-1",
+            text="Passage text is not persisted.",
+            payload={"title": "Display payload is not persisted."},
+            images=[SourceImage(path="paper/figure.png", n=1)],
+        )
+        self.assertEqual(
+            slim_sources([source]),
+            [
+                {
+                    "paper_id": "paper-1",
+                    "chunk_id": "chunk-1",
+                    "score": 0.82,
+                    "retrieval_score": 0.5,
+                    "hybrid_rank": 2,
+                    "images": [{"path": "paper/figure.png", "n": 1}],
+                }
+            ],
+        )
+        self.assertEqual(
+            slim_sources([Source()]),
+            [
+                {
+                    "paper_id": None,
+                    "chunk_id": None,
+                    "score": None,
+                    "retrieval_score": None,
+                    "hybrid_rank": None,
+                    "images": [],
+                }
+            ],
+        )
 
 
 if __name__ == "__main__":

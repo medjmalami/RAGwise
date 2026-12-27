@@ -14,6 +14,7 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Conversation, Message, MessageRole
+from app.graph.turn import Source
 
 TITLE_MAX_LEN = 80
 
@@ -26,8 +27,8 @@ def build_title(query: str) -> str:
     return title
 
 
-def slim_sources(chunks: list[dict]) -> list[dict]:
-    """What we keep in Message.sources: references, not chunk text/payload.
+def slim_sources(sources: list[Source]) -> list[dict]:
+    """What we keep in Message.sources: references, not source text/payload.
 
     `score` is the Cohere relevance score. `retrieval_score` is the original
     hybrid (RRF) score; it is None when the rerank step failed and the graph
@@ -35,14 +36,16 @@ def slim_sources(chunks: list[dict]) -> list[dict]:
     """
     return [
         {
-            "paper_id": c.get("paper_id"),
-            "chunk_id": c.get("chunk_id"),
-            "score": c.get("score"),
-            "retrieval_score": c.get("retrieval_score"),
-            "hybrid_rank": c.get("hybrid_rank"),
-            "images": c.get("images", []),
+            "paper_id": source.paper_id,
+            "chunk_id": source.chunk_id,
+            "score": source.score,
+            "retrieval_score": source.retrieval_score,
+            "hybrid_rank": source.hybrid_rank,
+            "images": [
+                image.model_dump(mode="json") for image in source.images
+            ],
         }
-        for c in chunks
+        for source in sources
     ]
 
 
