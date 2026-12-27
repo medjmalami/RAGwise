@@ -129,6 +129,14 @@ class ScriptedImageChatModel(PathImageChatOpenAI):
         if isinstance(item, Exception):
             raise item
         if isinstance(item, AIMessage):
+            if item.tool_calls or item.invalid_tool_calls:
+                yield AIMessageChunk(
+                    content="",
+                    tool_calls=item.tool_calls,
+                    invalid_tool_calls=item.invalid_tool_calls,
+                    chunk_position="last",
+                )
+                return
             content = item.content if isinstance(item.content, str) else ""
             for character in content:
                 yield AIMessageChunk(content=character)
@@ -807,6 +815,62 @@ class RagGraphFacadeTests(unittest.IsolatedAsyncioTestCase):
                 await self.graph(use_cache=False).run_turn(
                     TurnInput(query="tool after budget")
                 )
+        self.assertEqual(retrieve.call_count, 3)
+
+    async def test_tool_request_after_budget_is_not_swallowed_by_image_fallback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "figures").mkdir()
+            (root / "figures" / "fig1.png").touch()
+            image_chunks = [
+                chunk(
+                    "c1",
+                    "p1",
+                    "Evidence with figure",
+                    payload={
+                        "has_picture": True,
+                        "image_paths": ["figures/fig1.png"],
+                    },
+                )
+            ]
+            llm = ScriptedImageChatModel(
+                api_key="test",
+                model="test",
+                images_root=root,
+                responses=[
+                    search("one"),
+                    search("two"),
+                    search("three"),
+                    AIMessage(
+                        content="",
+                        tool_calls=[
+                            {
+                                "name": "retrieve",
+                                "id": uuid4().hex,
+                                "args": {"query": "four"},
+                            }
+                        ],
+                    ),
+                    {"chunks": ["Text-only retry must not run."]},
+                ],
+            )
+            with (
+                patch("app.graph.rag_graph.embed_query", return_value=EMBEDDED),
+                patch(
+                    "app.graph.rag_graph.retrieve_top_k",
+                    side_effect=[
+                        copy.deepcopy(image_chunks),
+                        copy.deepcopy(image_chunks),
+                        copy.deepcopy(image_chunks),
+                    ],
+                ) as retrieve,
+            ):
+                with self.assertRaisesRegex(
+                    GenerationError, "tool after the search limit"
+                ):
+                    await self.graph(
+                        llm, use_cache=False, use_images=True
+                    ).run_turn(TurnInput(query="tool after budget with images"))
         self.assertEqual(retrieve.call_count, 3)
 
     async def test_public_graph_construction_is_facade_only(self):

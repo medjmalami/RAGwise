@@ -743,6 +743,8 @@ def build_rag_graph(
         image_fallback = False
         try:
             response = await respond(used, fallback=False)
+        except GenerationError:
+            raise
         except Exception as exc:
             if not used:
                 raise GenerationError(str(exc)) from exc
