@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.outputs import ChatGenerationChunk
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from app.graph import rag_graph as rag_graph_module
 from app.graph import turn as turn_contract
@@ -717,7 +717,7 @@ async def test_generation_failures_raise_typed_error(turn_graph):
     retrieve.assert_not_called()
 
     failing = ScriptedImageChatModel(
-        api_key="test",
+        api_key=SecretStr("test"),
         model="test",
         responses=[RuntimeError("provider down")],
     )
@@ -786,7 +786,7 @@ async def test_tool_request_after_budget_is_not_swallowed_by_image_fallback(
             )
         ]
         llm = ScriptedImageChatModel(
-            api_key="test",
+            api_key=SecretStr("test"),
             model="test",
             images_root=root,
             responses=[
@@ -854,7 +854,7 @@ async def test_streamed_answer_with_images_and_non_streamed_cache_hit(turn_graph
             )
         ]
         llm = ScriptedImageChatModel(
-            api_key="test",
+            api_key=SecretStr("test"),
             model="test",
             images_root=root,
             responses=[
@@ -919,7 +919,7 @@ async def test_cache_hit_with_images_matches_non_streamed_sequence(turn_graph):
             )
         ]
         llm = ScriptedImageChatModel(
-            api_key="test",
+            api_key=SecretStr("test"),
             model="test",
             images_root=root,
             responses=[
@@ -993,7 +993,7 @@ async def test_image_fallback_after_streamed_text_resets_before_retry(turn_graph
             )
         ]
         llm = ScriptedImageChatModel(
-            api_key="test",
+            api_key=SecretStr("test"),
             model="test",
             images_root=root,
             responses=[
@@ -1051,7 +1051,7 @@ async def test_image_fallback_before_streamed_text_emits_no_reset(turn_graph):
             )
         ]
         llm = ScriptedImageChatModel(
-            api_key="test",
+            api_key=SecretStr("test"),
             model="test",
             images_root=root,
             responses=[

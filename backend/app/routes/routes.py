@@ -26,9 +26,6 @@ def get_summary_llm(request: Request) -> BaseChatModel:
     return request.app.state.summary_llm
 
 
-# ---------------------------------------------------------------------------
-# Pydantic schemas
-# ---------------------------------------------------------------------------
 class QueryRequest(BaseModel):
     query: str = Field(..., description="The user's question")
     conversation_id: Optional[UUID] = Field(
@@ -40,14 +37,10 @@ class QueryRequest(BaseModel):
     )
 
 
-# ---------------------------------------------------------------------------
-# Routes
-# ---------------------------------------------------------------------------
 router = APIRouter()
 
 SSE_HEADERS = {
     "Cache-Control": "no-cache, no-transform",
-    # Tell nginx-style proxies not to buffer the stream.
     "X-Accel-Buffering": "no",
 }
 
@@ -82,13 +75,9 @@ async def answer(
     runner: TurnRunner = Depends(get_turn_runner),
     title_llm: BaseChatModel = Depends(get_title_llm),
     user: User = Depends(get_current_user),
-    # Same dependency as get_current_user uses, so FastAPI hands both the
-    # same session instance within a request.
     db: AsyncSession = Depends(get_session),
     summary_llm: BaseChatModel = Depends(get_summary_llm),
 ):
-    # 400 / 404 are raised here, before the stream starts, so they stay real
-    # HTTP status codes.
     ctx = await prepare_turn(
         query=request.query,
         conversation_id=request.conversation_id,

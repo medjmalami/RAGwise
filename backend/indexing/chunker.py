@@ -26,7 +26,7 @@ from pathlib import Path
 
 try:
     from .paths import CHUNKS_DIR, PARSED_DIR
-except ImportError:  # Also allow `python indexing/chunker.py`.
+except ImportError:
     from paths import CHUNKS_DIR, PARSED_DIR
 
 
@@ -44,7 +44,6 @@ def build_chunker(tokenizer_name: str, max_tokens: int, merge_peers: bool):
 
     tokenizer_obj = None
     try:
-        # Newer API: docling_core.transforms.chunker.tokenizer.huggingface.HuggingFaceTokenizer
         from docling_core.transforms.chunker.tokenizer.huggingface import (
             HuggingFaceTokenizer,
         )
@@ -55,8 +54,6 @@ def build_chunker(tokenizer_name: str, max_tokens: int, merge_peers: bool):
             tokenizer=hf_tokenizer, max_tokens=max_tokens
         )
     except ImportError:
-        # Older docling_core: HybridChunker accepts a plain HF model name
-        # and max_tokens directly.
         tokenizer_obj = None
 
     chunker_kwargs = {}
@@ -94,10 +91,8 @@ def count_tokens(chunker, text: str):
     if tokenizer is None:
         return None
     try:
-        # Newer BaseTokenizer wrapper
         if hasattr(tokenizer, "count_tokens"):
             return tokenizer.count_tokens(text)
-        # Raw HF tokenizer
         return len(tokenizer.encode(text))
     except Exception:
         return None
@@ -332,14 +327,12 @@ def main():
     for json_path in json_files:
         paper_id = json_path.stem.removesuffix(".docling")
         if not paper_id or paper_id == json_path.stem:
-            # Fallback for Python <3.9 or unexpected stem shape.
             paper_id = json_path.parent.name
 
         paper_dir = json_path.parent
         paper_out_dir = output_dir / paper_id
         out_path = paper_out_dir / f"{paper_id}.chunks.jsonl"
 
-        # --- RESUME CAPABILITY (mirrors Stage 1's per-paper skip) ---
         if out_path.exists() and not args.force:
             skipped += 1
             continue
@@ -367,8 +360,6 @@ def main():
                 )
                 records.append(
                     {
-                        # chunk_id/chunk_index/num_chunks are filled in below,
-                        # once the final kept-chunk count is known.
                         "paper_id": paper_id,
                         "text": text,
                         "raw_text": chunk.text,

@@ -55,8 +55,6 @@ def main():
     )
     args = parser.parse_args()
 
-    # Read as object dtype and replace every NaN with Python None so httpx's
-    # strict JSON encoder (allow_nan=False) never sees NaN/Infinity.
     df = pd.read_csv(args.csv_path).astype(object).where(pd.notna, None)
     print(f"Loaded {len(df)} rows from {args.csv_path}")
 
@@ -88,7 +86,6 @@ def main():
                 "query_style": row.get("query_style"),
                 "query_length": row.get("query_length"),
             }
-            # Drop None-valued keys to keep the dataset item tidy.
             metadata = {k: v for k, v in metadata.items() if v is not None}
 
             client.create_dataset_item(

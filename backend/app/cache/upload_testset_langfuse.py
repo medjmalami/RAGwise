@@ -84,7 +84,6 @@ def main():
         print(f"Created (or reused) dataset '{args.dataset_name}'")
 
         for index, case in enumerate(cases, start=1):
-            # Scope the stable item ID to the dataset so reruns upsert items.
             item_id = str(uuid5(NAMESPACE_URL, f"langfuse:{dataset.id}:{case['id']}"))
             client.create_dataset_item(
                 dataset_name=args.dataset_name,

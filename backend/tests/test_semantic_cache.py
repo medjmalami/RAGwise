@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage, ToolMessage
+from pydantic import SecretStr
 from qdrant_client.http.models import QueryResponse
 
 from app.graph.rag_graph import (
@@ -334,8 +335,6 @@ async def test_sequential_searches_keep_queries_and_results_in_model_context(
 ):
     calls_seen_by_model = []
 
-    # CapturePrompts records the prompts; this subclass also notes the
-    # retrieve-call count seen at each model start.
     class CapturePromptOrder(CapturePrompts):
         def on_chat_model_start(self, serialized, messages, **kwargs):
             super().on_chat_model_start(serialized, messages, **kwargs)
@@ -599,7 +598,7 @@ async def test_cache_hit_streams_canonical_sources_and_single_token(
             }
         ]
         llm = ScriptedImageChatModel(
-            api_key="test",
+            api_key=SecretStr("test"),
             model="test",
             images_root=root,
             responses=[
@@ -671,7 +670,7 @@ async def test_streamed_answer_with_images_emits_sources_with_figures(
             }
         ]
         llm = ScriptedImageChatModel(
-            api_key="test",
+            api_key=SecretStr("test"),
             model="test",
             images_root=root,
             responses=[
@@ -734,7 +733,7 @@ async def test_image_fallback_after_streamed_text_resets_before_retry(
             }
         ]
         llm = ScriptedImageChatModel(
-            api_key="test",
+            api_key=SecretStr("test"),
             model="test",
             images_root=root,
             responses=[
@@ -795,7 +794,7 @@ async def test_image_fallback_before_streamed_text_emits_no_reset(
             }
         ]
         llm = ScriptedImageChatModel(
-            api_key="test",
+            api_key=SecretStr("test"),
             model="test",
             images_root=root,
             responses=[

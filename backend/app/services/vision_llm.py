@@ -33,7 +33,6 @@ from langchain_openai import ChatOpenAI
 
 IMAGE_PATH_BLOCK = "image_path"
 
-# backend/app/services/vision_llm.py -> parents[2] == backend/
 DEFAULT_IMAGES_ROOT = (
     Path(__file__).resolve().parents[2] / "arxiv_rag_papers" / "parsed"
 )
@@ -78,7 +77,6 @@ class PathImageChatOpenAI(ChatOpenAI):
             resolved.append(m)
         return resolved
 
-    # The four overrides below only swap path blocks for base64 and delegate.
     def _generate(
         self,
         messages: list[BaseMessage],

@@ -27,24 +27,19 @@ def normalize_dt(dt_value) -> str:
     '2026-09-18 17:32:01.206000+00:00' -> '2026-09-18T17:32:01.206Z'
     """
     s = str(dt_value)
-    # Space -> T
     s = s.replace(" ", "T", 1)
-    # +00:00 / +0000 -> Z
     s = s.replace("+00:00", "Z").replace("+0000", "Z")
-    # Truncate microseconds (6 digits) to milliseconds (3 digits)
     if "." in s:
         before, after = s.split(".", 1)
         s = f"{before}.{after[:3]}Z"
     return s
 
 
-# === 1. Get dataset ID + createdAt ===
 print(f"Fetching dataset '{DATASET}'...")
 
 dataset_id = None
 created_at = None
 
-# Try SDK first
 try:
     ds = langfuse.get_dataset(DATASET)
     dataset_id = getattr(ds, "id", None)
@@ -53,7 +48,6 @@ try:
 except Exception:
     pass
 
-# Fallback: REST API
 if not dataset_id:
     r = httpx.get(f"{BASE}/api/public/datasets/{DATASET}", auth=AUTH, timeout=10)
     if r.status_code == 200:
@@ -67,11 +61,9 @@ if not dataset_id:
 if not dataset_id:
     raise SystemExit("Could not get dataset ID.")
 
-# Normalize the datetime for the API
 from_start = normalize_dt(created_at) if created_at else "2000-01-01T00:00:00.000Z"
 print(f"  fromStartTime (normalized): {from_start}")
 
-# === 2. List experiments for this dataset ===
 print(f"\nListing experiments...")
 
 r = httpx.get(
@@ -101,14 +93,12 @@ for i, exp in enumerate(experiments):
 if not experiments:
     raise SystemExit("Nothing to delete.")
 
-# === 3. Confirm ===
 if (
     input(f"\nDelete all {len(experiments)} experiment(s)? (y/N): ").strip().lower()
     != "y"
 ):
     raise SystemExit("Aborted.")
 
-# === 4. For each experiment: collect trace IDs, then delete traces ===
 print()
 for exp in experiments:
     exp_id = exp.get("id")
@@ -118,7 +108,6 @@ for exp in experiments:
         print(f"  ✗ {exp_name}: no experiment ID")
         continue
 
-    # --- 4a. Collect all trace IDs (paginated, 50 per page) ---
     trace_ids: list[str] = []
     cursor = None
 
@@ -150,7 +139,6 @@ for exp in experiments:
             if tid:
                 trace_ids.append(tid)
 
-        # Pagination cursor
         meta = data.get("meta", {}) if isinstance(data, dict) else {}
         cursor = meta.get("cursor") or meta.get("nextCursor")
         if not cursor or not items:
@@ -160,7 +148,6 @@ for exp in experiments:
         print(f"  ✗ {exp_name}: no traces found")
         continue
 
-    # --- 4b. Delete traces in batches of 100 ---
     deleted = 0
     for i in range(0, len(trace_ids), 100):
         batch = trace_ids[i : i + 100]

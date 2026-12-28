@@ -16,7 +16,7 @@ try:
         IMAGE_FAILED_FILE,
         METADATA_FILE,
     )
-except ImportError:  # Also allow `python indexing/ingestion.py`.
+except ImportError:
     from paths import (
         ASSETS_DIR,
         FAILED_FILE,
@@ -35,10 +35,6 @@ TIMEOUT = 30
 USER_AGENT = "arxiv-rag-research/1.0"
 
 
-# ============================================================
-# Images to ignore
-# ============================================================
-
 SKIP_IMAGE_FILENAMES = {
     "arxiv-logo-primary-light.svg",
     "schmidt-sciences.png",
@@ -46,11 +42,6 @@ SKIP_IMAGE_FILENAMES = {
     "simons-foundation-international.png",
     "smileybones-small.svg",
 }
-
-
-# ============================================================
-# Files
-# ============================================================
 
 
 def load_papers():
@@ -64,11 +55,6 @@ def load_papers():
                 continue
 
             yield json.loads(line)
-
-
-# ============================================================
-# Image helpers
-# ============================================================
 
 
 def is_data_uri(src: str) -> bool:
@@ -140,11 +126,6 @@ def make_unique_path(path: Path) -> Path:
         counter += 1
 
 
-# ============================================================
-# HTML image extraction
-# ============================================================
-
-
 def get_image_sources(html: str, paper_url: str):
     """
     Extract relevant remote image sources from the HTML.
@@ -161,7 +142,6 @@ def get_image_sources(html: str, paper_url: str):
         "html.parser",
     )
 
-    # Prefer <main> to avoid arXiv website chrome.
     main = soup.find("main")
 
     if main is not None:
@@ -184,16 +164,8 @@ def get_image_sources(html: str, paper_url: str):
         if not src:
             continue
 
-        # ----------------------------------------------------
-        # Ignore Base64/data URI images.
-        # ----------------------------------------------------
-
         if is_data_uri(src):
             continue
-
-        # ----------------------------------------------------
-        # Resolve relative URL.
-        # ----------------------------------------------------
 
         absolute_url = urljoin(
             paper_url,
@@ -205,25 +177,13 @@ def get_image_sources(html: str, paper_url: str):
         if parsed.scheme not in ("http", "https"):
             continue
 
-        # ----------------------------------------------------
-        # Determine filename.
-        # ----------------------------------------------------
-
         filename = Path(parsed.path).name
 
         if not filename:
             continue
 
-        # ----------------------------------------------------
-        # Ignore known non-paper assets.
-        # ----------------------------------------------------
-
         if filename in SKIP_IMAGE_FILENAMES:
             continue
-
-        # ----------------------------------------------------
-        # Prevent duplicate URLs.
-        # ----------------------------------------------------
 
         if absolute_url in seen_urls:
             continue
@@ -239,11 +199,6 @@ def get_image_sources(html: str, paper_url: str):
         )
 
     return sources
-
-
-# ============================================================
-# Remote images
-# ============================================================
 
 
 def download_remote_image(
@@ -275,16 +230,8 @@ def download_remote_image(
 
     output_path = output_dir / filename
 
-    # --------------------------------------------------------
-    # Existing image.
-    # --------------------------------------------------------
-
     if output_path.exists() and output_path.stat().st_size > 0:
         return output_path, "skipped"
-
-    # --------------------------------------------------------
-    # Download.
-    # --------------------------------------------------------
 
     response = session.get(
         url,
@@ -295,10 +242,6 @@ def download_remote_image(
     )
 
     response.raise_for_status()
-
-    # --------------------------------------------------------
-    # If URL has no extension, use Content-Type.
-    # --------------------------------------------------------
 
     if not output_path.suffix:
         content_type = response.headers.get("Content-Type", "").split(";")[0].strip()
@@ -312,11 +255,6 @@ def download_remote_image(
     output_path.write_bytes(response.content)
 
     return output_path, "downloaded"
-
-
-# ============================================================
-# Paper image processing
-# ============================================================
 
 
 def process_images_for_paper(
@@ -397,11 +335,6 @@ def process_images_for_paper(
     }
 
 
-# ============================================================
-# Completeness
-# ============================================================
-
-
 def paper_images_are_complete(
     arxiv_id: str,
     html: str,
@@ -426,13 +359,6 @@ def paper_images_are_complete(
         paper_url=paper_url,
     )
 
-    # --------------------------------------------------------
-    # No relevant images.
-    #
-    # IMPORTANT:
-    # This is NOT the same thing as "images already exist".
-    # --------------------------------------------------------
-
     if not image_sources:
         return None
 
@@ -440,10 +366,6 @@ def paper_images_are_complete(
 
     if not assets_dir.exists():
         return False
-
-    # --------------------------------------------------------
-    # Every relevant image must exist.
-    # --------------------------------------------------------
 
     for index, image in enumerate(
         image_sources,
@@ -458,27 +380,18 @@ def paper_images_are_complete(
 
         path = assets_dir / filename
 
-        # Normal filename exists.
         if path.exists() and path.stat().st_size > 0:
             continue
 
-        # URL had no extension, so downloader may have used
-        # image_XXXX.<extension>.
         if not Path(filename).suffix:
             possible = list(assets_dir.glob(f"image_{index:04d}.*"))
 
             if any(p.is_file() and p.stat().st_size > 0 for p in possible):
                 continue
 
-        # Missing image.
         return False
 
     return True
-
-
-# ============================================================
-# Paper processing
-# ============================================================
 
 
 def process_paper(
@@ -496,10 +409,6 @@ def process_paper(
     """
 
     html_path = HTML_DIR / f"{arxiv_id}.html"
-
-    # --------------------------------------------------------
-    # Download HTML if necessary.
-    # --------------------------------------------------------
 
     if not html_path.exists():
         url = f"{BASE_URL}/{arxiv_id}"
@@ -533,50 +442,24 @@ def process_paper(
                 "error": str(exc),
             }
 
-    # --------------------------------------------------------
-    # Read existing HTML.
-    #
-    # NEVER write it back.
-    # --------------------------------------------------------
-
     html = html_path.read_text(encoding="utf-8")
-
-    # --------------------------------------------------------
-    # Determine image state.
-    # --------------------------------------------------------
 
     image_state = paper_images_are_complete(
         arxiv_id=arxiv_id,
         html=html,
     )
 
-    # --------------------------------------------------------
-    # No relevant images.
-    # --------------------------------------------------------
-
     if image_state is None:
         return {"status": "no_images"}
 
-    # --------------------------------------------------------
-    # All relevant images already exist.
-    # --------------------------------------------------------
-
     if image_state is True:
         return {"status": "skipped"}
-
-    # --------------------------------------------------------
-    # At least one image is missing.
-    # --------------------------------------------------------
 
     stats = process_images_for_paper(
         arxiv_id=arxiv_id,
         html=html,
         session=session,
     )
-
-    # --------------------------------------------------------
-    # Verify again after downloading.
-    # --------------------------------------------------------
 
     image_state = paper_images_are_complete(
         arxiv_id=arxiv_id,
@@ -593,11 +476,6 @@ def process_paper(
         "status": "complete",
         "image_stats": stats,
     }
-
-
-# ============================================================
-# Main
-# ============================================================
 
 
 def main():
@@ -646,10 +524,6 @@ def main():
 
             status = result["status"]
 
-            # ------------------------------------------------
-            # Complete
-            # ------------------------------------------------
-
             if status == "complete":
                 complete += 1
 
@@ -662,27 +536,15 @@ def main():
                     f"existing={stats['skipped']})"
                 )
 
-            # ------------------------------------------------
-            # Already complete
-            # ------------------------------------------------
-
             elif status == "skipped":
                 skipped += 1
 
                 print("  -> skipped (HTML + images already exist)")
 
-            # ------------------------------------------------
-            # HTML exists but contains no relevant images
-            # ------------------------------------------------
-
             elif status == "no_images":
                 no_images += 1
 
                 print("  -> no relevant images to download")
-
-            # ------------------------------------------------
-            # HTML unavailable
-            # ------------------------------------------------
 
             elif status == "html_unavailable":
                 unavailable += 1
@@ -699,10 +561,6 @@ def main():
                     + "\n"
                 )
 
-            # ------------------------------------------------
-            # HTML failed
-            # ------------------------------------------------
-
             elif status == "html_failed":
                 failed += 1
 
@@ -718,10 +576,6 @@ def main():
                     )
                     + "\n"
                 )
-
-            # ------------------------------------------------
-            # Images failed
-            # ------------------------------------------------
 
             elif status == "images_failed":
                 images_failed += 1
@@ -740,10 +594,6 @@ def main():
                     )
                     + "\n"
                 )
-
-            # ------------------------------------------------
-            # Flush logs after every paper.
-            # ------------------------------------------------
 
             failed_out.flush()
             image_failed_out.flush()

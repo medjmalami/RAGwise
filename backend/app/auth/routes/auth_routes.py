@@ -11,7 +11,7 @@ from app.db.models import User
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 REFRESH_COOKIE = "refresh_token"
-COOKIE_PATH = "/auth"  # the browser only sends the cookie to auth endpoints
+COOKIE_PATH = "/auth"
 
 
 def _set_refresh_cookie(response: Response, token: str) -> None:
@@ -20,7 +20,7 @@ def _set_refresh_cookie(response: Response, token: str) -> None:
         value=token,
         max_age=settings.refresh_token_ttl_days * 24 * 3600,
         httponly=True,
-        secure=settings.cookie_secure,  # True in production (HTTPS)
+        secure=settings.cookie_secure,
         samesite="lax",
         path=COOKIE_PATH,
     )

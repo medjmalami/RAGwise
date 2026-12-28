@@ -23,14 +23,14 @@ import requests
 
 try:
     from .paths import METADATA_FILE, PAPERS_DIR
-except ImportError:  # Also allow `python indexing/papersDownload.py`.
+except ImportError:
     from paths import METADATA_FILE, PAPERS_DIR
 
 BASE_URL = "http://export.arxiv.org/api/query"
 OUTPUT_DIR = PAPERS_DIR
-BATCH_SIZE = 100  # papers per API request
-SLEEP_BETWEEN_REQUESTS = 3  # seconds, per arXiv API terms of use
-SLEEP_BETWEEN_DOWNLOADS = 1  # seconds, be polite to the PDF mirror
+BATCH_SIZE = 100
+SLEEP_BETWEEN_REQUESTS = 3
+SLEEP_BETWEEN_DOWNLOADS = 1
 
 categories = "(cat:cs.AI OR cat:cs.LG OR cat:cs.CL OR cat:cs.MA)"
 keywords = '(ti:"retrieval augmented" OR ti:"RAG" OR ti:"retrieval-augmented")'
@@ -129,6 +129,4 @@ def main(download_pdfs=True, limit=None):
 
 
 if __name__ == "__main__":
-    # Test first with a small limit, then rerun with limit=None for the full 3060.
-    # Set download_pdfs=False if you only want metadata/abstracts (much faster, no storage cost).
     main(download_pdfs=True, limit=None)

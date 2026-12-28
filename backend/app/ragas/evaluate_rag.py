@@ -63,27 +63,17 @@ from app.services.retrieve_from_qdrant import QueryEmbedder
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("evaluate_rag")
 
-# ---------------------------------------------------------------------------
-# Config
-# ---------------------------------------------------------------------------
-# Judge: any OpenAI-compatible endpoint. Defaults to local Ollama's /v1.
 JUDGE_BASE_URL = os.environ.get("JUDGE_BASE_URL", "http://localhost:11434/v1")
 JUDGE_API_KEY = os.environ.get("JUDGE_API_KEY", "ollama")
 JUDGE_MODEL = os.environ.get("JUDGE_MODEL", "minimax-m3.1-flash:cloud")
-# Optional JSON, e.g. '{"reasoning_effort": "minimal"}' to keep thinking out of
-# the judge's answers on providers that inline it.
 JUDGE_EXTRA_BODY = json.loads(os.environ.get("JUDGE_EXTRA_BODY", "null"))
 JUDGE_TIMEOUT = float(os.environ.get("JUDGE_TIMEOUT", "120"))
 JUDGE_MAX_RETRIES = int(os.environ.get("JUDGE_MAX_RETRIES", "4"))
 
-# ResponseRelevancy needs an embedding model: BGE-M3 from the local HF cache.
 EMBED_MODEL = os.environ.get("EMBED_MODEL", "BAAI/bge-m3")
 EMBED_DEVICE = os.environ.get("EMBED_DEVICE", "cuda")
 
 
-# ---------------------------------------------------------------------------
-# Judge
-# ---------------------------------------------------------------------------
 def build_judge() -> ChatOpenAI:
     return ChatOpenAI(
         model=JUDGE_MODEL,
@@ -108,16 +98,10 @@ def check_judge(judge: ChatOpenAI) -> None:
     log.info("Judge OK  —  %s  (at %s)", JUDGE_MODEL, JUDGE_BASE_URL)
 
 
-# ---------------------------------------------------------------------------
-# Dataset item access
-# ---------------------------------------------------------------------------
 def _field(item: Any, name: str) -> Any:
     return item[name] if isinstance(item, dict) else getattr(item, name)
 
 
-# ---------------------------------------------------------------------------
-# RAGAS setup
-# ---------------------------------------------------------------------------
 def build_metrics(judge: ChatOpenAI) -> dict[str, Any]:
     embeddings = HuggingFaceEmbeddings(
         model_name=EMBED_MODEL,
@@ -136,9 +120,6 @@ def build_metrics(judge: ChatOpenAI) -> dict[str, Any]:
     }
 
 
-# ---------------------------------------------------------------------------
-# Experiment task + evaluator
-# ---------------------------------------------------------------------------
 class RequestPacer:
     """Space request starts at least six seconds apart."""
 
@@ -158,7 +139,6 @@ class RequestPacer:
 
 class EvalCohereReranker(CohereReranker):
     def __init__(self, api_key: str, model: str) -> None:
-        # Each paced rerank must correspond to at most one API request.
         super().__init__(api_key=api_key, model=model, max_retries=0)
         self._pacer = RequestPacer()
 
@@ -189,7 +169,6 @@ def make_task(graph, top_k: int, use_images: bool):
             ),
             config={
                 "callbacks": [handler],
-                # Trace-level tags: filterable in the Langfuse traces table.
                 "metadata": {
                     "langfuse_tags": [
                         "eval",
@@ -198,9 +177,6 @@ def make_task(graph, top_k: int, use_images: bool):
                 },
             },
         )
-        # Text only: the RAGAS judge is text-only, so contexts stay text.
-        # Image references are paths only (never bytes), in source/image order,
-        # so they show up in the output.
         return {
             "answer": result.answer,
             "contexts": [source.text or "" for source in result.sources],
@@ -221,8 +197,6 @@ def make_evaluator(metrics: dict[str, Any]):
             log.warning("Cohere failed for this item, not scoring: %.80s", input)
             return []
         if output.get("image_fallback"):
-            # The answer came from the text-only retry, so it doesn't represent
-            # this run's configuration (images on).
             log.warning("Image call failed for this item, not scoring: %.80s", input)
             return []
         if not isinstance(expected_output, str) or not expected_output.strip():
@@ -269,11 +243,7 @@ def make_evaluator(metrics: dict[str, Any]):
     return ragas_evaluator
 
 
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
 def main(args: argparse.Namespace) -> None:
-    # --- Fail fast if the judge is unreachable ------------------------------
     judge = build_judge()
     check_judge(judge)
 
@@ -283,7 +253,6 @@ def main(args: argparse.Namespace) -> None:
         base_url=settings.langfuse_base_url,
     )
 
-    # --- RAG graph (same LLM client as main.py) -----------------------------
     log.info(
         "Loading BGE-M3 + Qdrant + generator (%s via %s, images=%s) ...",
         settings.llm_model,
@@ -315,7 +284,6 @@ def main(args: argparse.Namespace) -> None:
 
     metrics = build_metrics(judge)
 
-    # --- Dataset ------------------------------------------------------------
     dataset = langfuse.get_dataset(args.dataset)
     items = list(dataset.items)
     if args.limit:
@@ -343,7 +311,6 @@ def main(args: argparse.Namespace) -> None:
             },
         )
 
-        # --- Summary --------------------------------------------------------
         totals: dict[str, list[float]] = {}
         for r in result.item_results:
             for ev in r.evaluations:

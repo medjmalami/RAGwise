@@ -24,8 +24,6 @@ def _load_example_env() -> None:
         os.environ.setdefault(key.strip().upper(), value)
 
 
-# Must run before importing test helpers or application modules, since building
-# Settings requires the same variables as .env.
 _load_example_env()
 
 from app.services.semantic_cache import CacheOptions, SemanticCache  # noqa: E402

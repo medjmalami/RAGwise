@@ -34,9 +34,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional, cast
 
-# Keep ``--help`` usable without importing the application and its service
-# clients.  These paths also support invoking this file directly from either
-# ``backend/`` or ``backend/app/deepeval/``.
 _HERE = Path(__file__).resolve().parent
 _BACKEND = _HERE.parent.parent
 for _path in (_HERE, _BACKEND):
@@ -102,8 +99,6 @@ def item_id(item: Any) -> str:
     if dataset_item_id:
         return str(dataset_item_id)
 
-    # Langfuse dataset items normally have an id.  This fallback keeps local
-    # tests deterministic when they use a small mapping instead.
     digest = hashlib.sha256(str(_field(item, "input", "")).encode()).hexdigest()
     return digest[:16]
 
@@ -202,8 +197,6 @@ def build_judge(args: argparse.Namespace):
             try:
                 return schema.model_validate_json(cleaned)
             except Exception:
-                # DeepEval can perform a second JSON extraction pass when the
-                # raw cleaned string is returned instead of raising here.
                 return cleaned
 
         @retry_ollama
@@ -320,7 +313,6 @@ def make_task(
     from deepeval.simulator import ConversationSimulator
     from deepeval.test_case import Turn
 
-    # Imported here so app imports remain deferred for --help.
     from langfuse import propagate_attributes
     from langfuse.langchain import CallbackHandler
 
@@ -396,7 +388,7 @@ def make_task(
                         await asyncio.sleep(delay)
                         continue
                     break
-                except Exception as exc:  # keep one bad item from aborting the run
+                except Exception as exc:
                     last_error = exc
                     break
 
@@ -445,19 +437,13 @@ def make_task(
             simulator = ConversationSimulator(
                 model_callback=cast(Any, model_callback),
                 simulator_model=simulated_user_model,
-                # Langfuse controls item-level concurrency.  There is only one
-                # golden in this simulator, so nested concurrency is unnecessary.
                 max_concurrent=1,
             )
-            # DeepEval's public simulate() is synchronous and nests an event
-            # loop. Langfuse already runs this task asynchronously, so use the
-            # async single-conversation implementation directly.
             simulate_one = getattr(simulator, "_a_simulate_single_conversation", None)
             if simulate_one is None:
                 raise RuntimeError(
                     "Installed DeepEval does not expose its async conversation simulator"
                 )
-            # DeepEval's run wrapper initializes this before the first model call.
             simulator.simulation_cost = 0 if simulator.using_native_model else None
             test_case = await simulate_one(
                 golden=golden,
@@ -468,9 +454,6 @@ def make_task(
 
         try:
             golden = _make_golden(item)
-            # Keep this context around the complete simulation. Langfuse's
-            # experiment item trace becomes the parent of every graph callback,
-            # while session_id groups all turns as one conversation.
             with propagate_attributes(
                 trace_name="deepeval-conversation",
                 user_id=args.eval_user_id,
@@ -495,7 +478,7 @@ def make_task(
             }
         except (
             Exception
-        ) as exc:  # task errors are represented and evaluated as failures
+        ) as exc:
             error_text = f"{type(exc).__name__}: {exc}"
             log.exception("Conversation simulation failed for %s", gid)
             return {
@@ -572,8 +555,6 @@ def make_evaluator(args: argparse.Namespace, judge: Any) -> Any:
             if not any(turn.role == "assistant" for turn in case.turns):
                 raise ValueError("conversation contains no assistant turns")
 
-            # Instantiate per item because DeepEval stores score/reason on the
-            # metric object and Langfuse can evaluate items concurrently.
             metric = TurnContextualRelevancyMetric(
                 model=judge,
                 include_reason=True,
@@ -591,7 +572,7 @@ def make_evaluator(args: argparse.Namespace, judge: Any) -> Any:
                     "judge_model": args.judge_model,
                 },
             )
-        except Exception as exc:  # preserve the item and continue the experiment
+        except Exception as exc:
             error_text = f"{type(exc).__name__}: {exc}"
             log.exception("Contextual relevancy evaluation failed: %s", error_text)
             return Evaluation(

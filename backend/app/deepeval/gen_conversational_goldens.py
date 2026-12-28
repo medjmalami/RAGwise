@@ -45,21 +45,14 @@ from typing import Any, Dict, List, Optional
 
 from qdrant_client import QdrantClient, models
 
-# --------------------------------------------------------------------------- #
-# Payload fields written by your Stage 2 chunker (chunk_docling.py)
-# --------------------------------------------------------------------------- #
 LIGHT_FIELDS = ["paper_id", "chunk_id", "token_count", "headings", "has_picture"]
 TEXT_FIELDS = LIGHT_FIELDS + ["text", "content_hash"]
 
-# Chunks whose heading path matches this are skipped. Adjust to taste.
 DEFAULT_JUNK_HEADINGS = (
     r"references|bibliograph|acknowledg|author contribution|"
     r"reproducibility|checklist|ethics statement|appendix"
 )
 
-# --------------------------------------------------------------------------- #
-# Prompt hints for the scenario generator (edit freely)
-# --------------------------------------------------------------------------- #
 SCENARIO_CONTEXT = (
     "A user is chatting with a research assistant that answers questions over a "
     "corpus of arXiv papers (retrieval-augmented, with access to the conversation so far)."
@@ -85,18 +78,12 @@ CONVERSATIONAL_TASK_SINGLE = (
     "should drill into method, results, limitations, or how a specific claim is "
     "supported, and be hard to answer without the earlier turns."
 )
-# Personas are rotated per BATCH in _synth (each scenario call is independent,
-# so 'vary the user' inside one prompt string just yields the same default
-# persona every time). The persona carries the goal variety too: engineer ->
-# deploy decision, developer -> implementation, reviewer -> critique.
 PERSONAS = [
-    # PhD student variants — rotated, no single template dominates
     "A PhD student running a literature review for their qualifying exam and an AI research assistant.",
     "A PhD student drafting a related-work section and an AI research assistant.",
     "A PhD student preparing for a committee meeting and an AI research assistant.",
     "A PhD student scoping a thesis chapter and an AI research assistant.",
     "A PhD student looking for research gaps to address and an AI research assistant.",
-    # Non-student roles
     "A senior ML engineer deciding whether to deploy a technique in production and an AI research assistant.",
     "A developer implementing a method from the papers and an AI research assistant.",
     "A skeptical reviewer probing weak claims and an AI research assistant.",
@@ -126,17 +113,12 @@ EXPECTED_OUTCOME_FORMAT = (
 )
 
 
-# --------------------------------------------------------------------------- #
-# Qdrant side: scanning, anchors, neighbours
-# --------------------------------------------------------------------------- #
 import re as _re
 
 _CAPTION_RE = _re.compile(r"^(Figure|Fig\.?|Table|Tab\.?)\s*\d+", _re.IGNORECASE)
 
 
 def chunk_is_eligible(payload, args, junk_re) -> bool:
-    # Cheap checks always apply (no text needed — works in scan_candidates
-    # which fetches LIGHT_FIELDS only).
     tc = payload.get("token_count")
     if tc is not None and not (args.min_tokens <= tc <= args.max_tokens):
         return False
@@ -146,11 +128,9 @@ def chunk_is_eligible(payload, args, junk_re) -> bool:
     if junk_re is not None and junk_re.search(headings):
         return False
 
-    # Content-floor checks: only when text is present (find_neighbours path,
-    # which fetches TEXT_FIELDS; scan_candidates path skips these).
     text = (payload.get("text") or "").strip()
     if not text:
-        return True  # let scan_candidates keep it; find_neighbours will filter later
+        return True
 
     if len(text) < 400:
         return False
@@ -177,9 +157,9 @@ def text_looks_like_prose(text: str, min_alpha_ratio: float) -> bool:
     alpha = sum(ch.isalpha() for ch in text)
     if (alpha / max(len(text), 1)) < min_alpha_ratio:
         return False
-    if text.count(" = ") > 4:  # flattened tables ("X, 1 = 0.42. ...")
+    if text.count(" = ") > 4:
         return False
-    if len(_SENT_RE.findall(text)) < 2:  # code, CLI, pseudo-code, bare captions
+    if len(_SENT_RE.findall(text)) < 2:
         return False
     return True
 
@@ -253,7 +233,7 @@ def find_neighbours(
 
     resp = client.query_points(
         collection_name=args.collection,
-        query=str(anchor.id),  # query by stored vector of this point id
+        query=str(anchor.id),
         using="dense",
         limit=args.neighbour_pool,
         score_threshold=args.min_score,
@@ -266,17 +246,15 @@ def find_neighbours(
     seen_hashes = {anchor_hash}
     papers_seen = {anchor_paper}
     for hit in resp.points:
-        # Skip the anchor itself (it shows up in same-paper results).
         if str(hit.id) == str(anchor.id):
             continue
         pl = hit.payload or {}
         pid = pl.get("paper_id")
         if not pid:
             continue
-        # Multi-paper mode: only one chunk per distinct paper.
         if not same_paper and pid in papers_seen:
             continue
-        if hit.score > args.max_score:  # near-duplicate boilerplate
+        if hit.score > args.max_score:
             continue
         h_hash = pl.get("content_hash")
         if h_hash and h_hash in seen_hashes:
@@ -313,7 +291,6 @@ def build_contexts(client: QdrantClient, args) -> List[Dict[str, Any]]:
         if len(contexts) >= target:
             break
 
-        # Decide: single-paper or multi-paper for this anchor?
         want_single = n_single < n_single_target and (
             n_multi >= n_multi_target or rng.random() < args.single_paper_fraction
         )
@@ -329,7 +306,6 @@ def build_contexts(client: QdrantClient, args) -> List[Dict[str, Any]]:
             continue
 
         if want_single:
-            # Single-paper: anchor + nearby chunks from the SAME paper.
             neighbours = find_neighbours(
                 client,
                 anchor,
@@ -357,7 +333,6 @@ def build_contexts(client: QdrantClient, args) -> List[Dict[str, Any]]:
             )
             n_single += 1
         else:
-            # Multi-paper: anchor + one chunk per distinct OTHER paper.
             neighbours = find_neighbours(
                 client,
                 anchor,
@@ -394,9 +369,6 @@ def build_contexts(client: QdrantClient, args) -> List[Dict[str, Any]]:
     )
     sizes = Counter(len(set(c["paper_ids"])) for c in contexts)
     print(f"Papers per context: {dict(sorted(sizes.items()))}")
-    # Split cosine stats by context type, since same-paper (high-score, often
-    # adjacent prose) and cross-paper (lower-score, related topics) scores are
-    # tuned with different --min-score/--max-score thresholds.
     single_scores = [
         s
         for c in contexts
@@ -423,9 +395,6 @@ def build_contexts(client: QdrantClient, args) -> List[Dict[str, Any]]:
     return contexts
 
 
-# --------------------------------------------------------------------------- #
-# DeepEval side
-# --------------------------------------------------------------------------- #
 class RobustOllamaModel:
     """Build an OllamaModel subclass that strips markdown code fences from
     LLM responses before JSON-schema validation.
@@ -448,20 +417,16 @@ class RobustOllamaModel:
             return text
         s = text.strip()
 
-        # Strip ```json ... ``` or ``` ... ``` fences (multi-line aware).
         if s.startswith("```"):
             first_nl = s.find("\n")
             if first_nl != -1:
                 first_line = s[:first_nl].strip().lower()
-                # Drop the opening fence line if it's just ``` or ```json
                 if first_line in ("```", "```json", "```json5", "```jsonc"):
                     s = s[first_nl + 1 :]
             s = s.rstrip()
             if s.endswith("```"):
                 s = s[:-3].rstrip()
 
-        # Some models prepend prose like "Here is the JSON:" before the object.
-        # Find the outermost { ... } or [ ... ] and use that.
         if s and s[0] not in "{[":
             start_obj = s.find("{")
             start_arr = s.find("[")
@@ -474,7 +439,6 @@ class RobustOllamaModel:
                 if end > start:
                     s = s[start : end + 1]
 
-        # Strip trailing commas before } or ] (LLMs sometimes add them).
         s = re.sub(r",\s*([\]}])", r"\1", s)
         return s
 
@@ -497,20 +461,16 @@ class RobustOllamaModel:
         except Exception:
             return None
 
-        # The schema is a *List wrapper (e.g. ConversationalScenarioList) with
-        # a `data: List[Inner]` field, OR a bare inner model.
         inner_cls = None
         inner_list = None
 
         if isinstance(raw, dict) and "data" in raw and isinstance(raw["data"], list):
-            # Find the inner class from the schema's field annotations.
             for fname, finfo in schema_cls.model_fields.items():
                 ftype = finfo.annotation
                 origin = getattr(ftype, "__origin__", None)
                 args = getattr(ftype, "__args__", ())
                 if origin is list and args:
                     candidate = args[0]
-                    # Strip Optional[X]
                     if hasattr(candidate, "__args__"):
                         candidate = candidate.__args__[0]
                     if hasattr(candidate, "model_validate"):
@@ -530,7 +490,6 @@ class RobustOllamaModel:
         if inner_cls is None or not inner_list:
             return None
 
-        # Validate each item individually; keep the ones that pass.
         kept = []
         for item in inner_list:
             if not isinstance(item, dict):
@@ -538,12 +497,11 @@ class RobustOllamaModel:
             try:
                 kept.append(inner_cls(**item))
             except ValidationError:
-                continue  # drop malformed item
+                continue
 
         if not kept:
             return None
 
-        # Re-wrap in the outer list schema: find the field name that holds the list.
         for fname, finfo in schema_cls.model_fields.items():
             ftype = finfo.annotation
             origin = getattr(ftype, "__origin__", None)
@@ -561,7 +519,6 @@ class RobustOllamaModel:
         3. repair_partial (drop malformed list items) on each candidate
         """
         candidates = [clean_fn(content)]
-        # json_repair handles truncated / unbalanced JSON the LLM sometimes emits.
         try:
             import json_repair
 
@@ -569,7 +526,7 @@ class RobustOllamaModel:
             if repaired_text and repaired_text != content:
                 candidates.append(clean_fn(str(repaired_text)))
         except Exception:
-            pass  # json_repair not installed or failed
+            pass
 
         for c in candidates:
             try:
@@ -589,9 +546,6 @@ class RobustOllamaModel:
         parse = cls._parse
 
         class _RobustOllamaModel(OllamaModel):
-            # Re-apply the same retry policy the stock class uses.
-            # (create_retry_decorator returns a fresh decorator instance with
-            # the same config; module-level retry_ollama is private.)
             @staticmethod
             def _retry():
                 try:
@@ -602,21 +556,15 @@ class RobustOllamaModel:
 
                     return create_retry_decorator(PS.OLLAMA)
                 except Exception:
-                    # If deepeval internals move, return a no-op decorator
-                    # so the model still works (just without retries).
                     def _noop(fn):
                         return fn
 
                     return _noop
 
-            # Override the async path (used by Synthesizer when async_mode=True).
-            # On schema failure, we try json_repair + repair_partial. If that
-            # fails, we re-ask the model with a temperature bump (at temp 0 the
-            # model would return the same broken output).
             async def a_generate(self, prompt, schema=None, audio=None):
                 chat_model = self.load_model(async_mode=True)
                 messages = self._prompt_messages(prompt, audio)
-                content = ""  # initialized so the post-loop raise can reference it
+                content = ""
                 for attempt in range(3):
                     response = await chat_model.chat(
                         model=self.name,
@@ -640,11 +588,10 @@ class RobustOllamaModel:
                     f"(last content: {content[:200]!r})"
                 )
 
-            # Same for the sync path, for completeness.
             def generate(self, prompt, schema=None, audio=None):
                 chat_model = self.load_model()
                 messages = self._prompt_messages(prompt, audio)
-                content = ""  # initialized so the post-loop raise can reference it
+                content = ""
                 for attempt in range(3):
                     response = chat_model.chat(
                         model=self.name,
@@ -668,11 +615,6 @@ class RobustOllamaModel:
                     f"(last content: {content[:200]!r})"
                 )
 
-        # Wrap with retry decorator (best-effort; no-op if import fails).
-        # cast(Any, ...) silences pyright: the tenacity wrapper returns a
-        # _Wrapped object whose inferred return type widens to include None,
-        # which doesn't match the bound a_generate signature. The runtime
-        # behavior is unchanged.
         from typing import Any as _Any
         from typing import cast as _cast
 
@@ -691,7 +633,7 @@ def build_llm(args):
 
     kwargs: Dict[str, Any] = {}
     api_key = os.environ.get("OLLAMA_API_KEY")
-    if api_key:  # only needed when talking to https://ollama.com directly
+    if api_key:
         kwargs["headers"] = {"Authorization": f"Bearer {api_key}"}
     return RobustOllamaModelCls(
         model=args.model,
@@ -796,22 +738,12 @@ def goldens_to_rows(goldens, contexts, args) -> List[Dict[str, Any]]:
         meta = g.additional_metadata or {}
         valid = set(ctx["paper_ids"])
         used = sorted(set(meta.get("used_source_files") or []) & valid)
-        # Single-paper contexts: DeepEval often leaves used_source_files empty
-        # when target_files=1 (the LLM doesn't bother filling it since there's
-        # only one paper). By construction, the scenario MUST have used the
-        # context's single paper, so populate it from the context.
         if ctx.get("is_single_paper") and not used:
             used = sorted(valid)
-        # The min_papers filter is per-context-type: single-paper contexts only
-        # need 1 paper; multi-paper contexts must use >= --min-papers-used.
         min_papers = 1 if ctx.get("is_single_paper") else args.min_papers_used
         if len(used) < min_papers:
             dropped["scenario_used_too_few_papers"] += 1
             continue
-        # Auto-trim: keep only chunks belonging to papers the scenario actually
-        # used. Multi-paper contexts often ship a 3rd paper the scenario
-        # ignored; trimming it keeps the row's context_chunks aligned with the
-        # rubric (and the n_papers_used count honest).
         used_set = set(used)
         keep_idx = [i for i, pid in enumerate(ctx["paper_ids"]) if pid in used_set]
         rows.append(
@@ -848,14 +780,14 @@ def select_rows(rows, args):
     get filtered out more often (harder to actually use >=2 papers). So we select
     by quota, then top up from leftovers if either slice is short.
     """
-    rng = random.Random(args.seed + 1)  # different stream from context-building
+    rng = random.Random(args.seed + 1)
     single = [r for r in rows if r["is_single_paper"]]
     multi = [r for r in rows if not r["is_single_paper"]]
     rng.shuffle(single)
     rng.shuffle(multi)
     n_s = round(args.n_goldens * args.single_paper_fraction)
     picked = single[:n_s] + multi[: args.n_goldens - n_s]
-    if len(picked) < args.n_goldens:  # top up from leftovers
+    if len(picked) < args.n_goldens:
         rest = single[n_s:] + multi[args.n_goldens - n_s :]
         picked += rest[: args.n_goldens - len(picked)]
     rng.shuffle(picked)
@@ -894,7 +826,6 @@ def write_contexts(contexts, path):
     print(f"Wrote {len(contexts)} contexts -> {path}")
 
 
-# --------------------------------------------------------------------------- #
 def parse_args(argv=None):
     p = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
