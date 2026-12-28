@@ -40,16 +40,13 @@ LIST_COLUMNS = [
     "evolutions",
 ]
 
-# Soft per-item metadata size budget (Langfuse caps at ~512 KB per item once
-# you include input + expected_output + metadata). Warn above this so users
-# can decide whether to truncate context_chunks.
 METADATA_SIZE_WARN_BYTES = 200_000
 
 PASS = "PASS"
 WARN = "WARN"
 FAIL = "FAIL"
 
-results = []  # list of (status, message)
+results = []
 
 
 def log(status, message):

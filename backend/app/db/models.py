@@ -44,7 +44,6 @@ class Conversation(Base):
     )
     title: Mapped[str | None] = mapped_column(String(255))
     summary: Mapped[str | None] = mapped_column(Text)
-    # Messages with id <= this are already folded into `summary`.
     summary_upto_message_id: Mapped[int | None] = mapped_column()
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
@@ -75,9 +74,7 @@ class Message(Base):
         Enum(MessageRole, native_enum=False, length=20)
     )
     content: Mapped[str] = mapped_column(Text)
-    # assistant messages only: retrieved chunks, e.g. [{"paper_id", "chunk_id", "score"}]
     sources: Mapped[list[dict] | None] = mapped_column(JSONB)
-    # optional link to the Langfuse trace for this turn
     trace_id: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
@@ -93,7 +90,6 @@ class AuthSession(Base):
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), index=True
     )
-    # SHA-256 hex of the refresh token. Never store the raw token.
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()

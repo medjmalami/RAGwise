@@ -334,8 +334,6 @@ async def test_sequential_searches_keep_queries_and_results_in_model_context(
 ):
     calls_seen_by_model = []
 
-    # CapturePrompts records the prompts; this subclass also notes the
-    # retrieve-call count seen at each model start.
     class CapturePromptOrder(CapturePrompts):
         def on_chat_model_start(self, serialized, messages, **kwargs):
             super().on_chat_model_start(serialized, messages, **kwargs)

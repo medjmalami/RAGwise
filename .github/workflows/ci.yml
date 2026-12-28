@@ -25,6 +25,7 @@ jobs:
           working-directory: backend
           enable-cache: false
       - run: uv sync --locked --no-default-groups --group test
+      - run: uv run --locked --no-default-groups --group test python scripts/check_no_comments.py
       - run: uv run --locked --no-default-groups --group test pytest
 
   frontend-tests:

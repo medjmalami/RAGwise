@@ -72,13 +72,10 @@ logger = logging.getLogger(__name__)
 
 KEEPALIVE_SECONDS = 15
 
-_END = object()  # queue sentinel
+_END = object()
 Emit = Callable[[str, Any], None]
 
 
-# ---------------------------------------------------------------------------
-# SSE helpers
-# ---------------------------------------------------------------------------
 def sse(event: str, data: Any) -> str:
     """One SSE frame. JSON on a single line, so newlines in tokens can't break
     the framing."""
@@ -86,9 +83,6 @@ def sse(event: str, data: Any) -> str:
     return f"event: {event}\ndata: {payload}\n\n"
 
 
-# ---------------------------------------------------------------------------
-# Step 1: everything that must fail as a plain HTTP error
-# ---------------------------------------------------------------------------
 @dataclass
 class TurnContext:
     query: str
@@ -118,25 +112,18 @@ async def prepare_turn(
     summary_upto_id: Optional[int] = None
 
     if conversation_id is None:
-        # Generated up front so Langfuse's session_id and the DB primary key
-        # are the same value.
         conversation_id = uuid4()
     else:
         conversation = await get_owned_conversation(
             db, conversation_id=conversation_id, user_id=user_id
         )
         if conversation is None:
-            # Same response for "doesn't exist" and "not yours".
             raise HTTPException(status_code=404, detail="Conversation not found")
         existing_title = conversation.title
         summary = conversation.summary
         summary_upto_id = conversation.summary_upto_message_id
-        # Loaded before the new user message is persisted, so the history
-        # never contains the current query.
         history = await get_history(db, conversation_id, after_id=summary_upto_id)
 
-    # End the read transaction opened by get_current_user so no pool connection
-    # is held while the stream runs. Everything read above is plain Python.
     await db.commit()
 
     return TurnContext(
@@ -151,9 +138,6 @@ async def prepare_turn(
     )
 
 
-# ---------------------------------------------------------------------------
-# Step 2: producer (runs in its own task)
-# ---------------------------------------------------------------------------
 async def _make_title(llm: BaseChatModel, query: str, emit: Emit) -> str:
     try:
         title = await generate_title(llm, query)
@@ -237,7 +221,6 @@ async def _persist_turn(
         if not ctx.is_new:
             await touch_conversation(db, ctx.conversation_id)
         await db.commit()
-        # On any exception the session closes without commit -> rollback.
 
 
 async def _produce(
@@ -255,9 +238,6 @@ async def _produce(
         summary, history = ctx.summary, ctx.history
 
         if not ctx.is_new:
-            # Cap the context: fold the oldest turns into the summary (persisted)
-            # and keep the recent tail verbatim. Never raises. Own trace, same
-            # session_id.
             async with AsyncSessionLocal() as db:
                 with propagate_attributes(
                     trace_name="summarize-history",
@@ -285,8 +265,6 @@ async def _produce(
             await title_task if title_task is not None else (ctx.existing_title or "")
         )
 
-        # Verify this attribute exists on your Langfuse v4 CallbackHandler;
-        # if not, trace_id stays None and we log it.
         trace_id = getattr(handler, "last_trace_id", None)
         if trace_id is None:
             logger.warning(
@@ -331,9 +309,6 @@ async def _produce(
         queue.put_nowait(_END)
 
 
-# ---------------------------------------------------------------------------
-# Step 3: the SSE body
-# ---------------------------------------------------------------------------
 async def stream_rag_answer(
     ctx: TurnContext,
     runner: TurnRunner,
@@ -354,7 +329,5 @@ async def stream_rag_answer(
             event, data = item
             yield sse(event, data)
     finally:
-        # Client gone (or we're done): make sure the producer stops. Its own
-        # `finally` cancels the title task.
         if not producer.done():
             producer.cancel()

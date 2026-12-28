@@ -21,7 +21,7 @@ Run the frontend from `frontend/` with `bun install` and `bun run dev -- --port 
 
 ## Coding Style & Naming Conventions
 
-Use four-space indentation and `snake_case` for Python modules, functions, and variables. Use two-space indentation in TypeScript/TSX, `camelCase` for functions and variables, and `PascalCase` for React components and types. Match nearby code; no repository-wide formatter or linter is configured.
+Use four-space indentation and `snake_case` for Python modules, functions, and variables. Use two-space indentation in TypeScript/TSX, `camelCase` for functions and variables, and `PascalCase` for React components and types. Match nearby code; no repository-wide formatter or linter is configured. Do not add explanatory comments in backend code; record decisions in `docs/adr/` or docstrings instead. Shebangs and tool directives are allowed, and `just lint-comments` enforces the rule.
 
 ## Testing Guidelines
 

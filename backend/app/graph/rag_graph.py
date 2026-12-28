@@ -55,11 +55,9 @@ from app.services.vision_llm import PathImageChatOpenAI, image_path_block
 
 logger = logging.getLogger(__name__)
 
-# How many hybrid candidates to pull before reranking.
 RERANK_CANDIDATES = 50
 MAX_RETRIEVAL_CALLS = 3
 
-# Image limits for the generate step (tune after looking at latency/quality).
 MAX_IMAGES_PER_CHUNK = 3
 MAX_IMAGES_TOTAL = 6
 
@@ -102,8 +100,6 @@ Start with the answer itself. Write lists in Markdown: a blank line before the l
 "- " item per line. Use -> for simple flows, not LaTeX. When an attached image is relevant, \
 describe what it shows and cite its passage instead of saying "Image N"."""
 
-# Per-turn: context and question. `{image_note}` is "" when no image is
-# attached, otherwise IMAGE_NOTE (which ends with a blank line).
 HUMAN_PROMPT = ChatPromptTemplate.from_template(
     """Use the context as reference material and cite supporting passages with [1], [2], etc.
 
@@ -149,45 +145,39 @@ class RetrieveInput(BaseModel):
     )
 
 
-# ---------------------------------------------------------------------------
-# State
-# ---------------------------------------------------------------------------
 class _RAGInput(TypedDict):
     """Keys the caller must always provide when invoking the graph."""
 
     query: str
     top_k: int
-    history: list[dict]  # [{"role": "user"|"assistant", "content": str}], oldest first
+    history: list[dict]
 
 
 class RAGState(_RAGInput, total=False):
-    cache_status: str  # hit / miss / error / skipped (lookup outcome)
+    cache_status: str
     cache_score: Optional[float]
-    cache_embedding: Optional[dict]  # dense + sparse, reused by retrieval and write
+    cache_embedding: Optional[dict]
     cache_write_status: str
     cache_skip_reason: Optional[str]
     cache_created_at: Optional[int]
-    rewritten_query: str  # latest standalone query, kept for evaluation traces
+    rewritten_query: str
     search_queries: list[str]
-    search_results: list[str]  # one result per attempt, including rejected calls
+    search_results: list[str]
     pending_tool_call: Optional[AIMessage]
     tool_history: list[BaseMessage]
     retrieval_failed: bool
     retrieval_succeeded: bool
-    candidates: list[dict]  # slim metadata of hybrid candidates across searches
-    chunks: list[dict]  # unique reranked chunks in first-seen citation order
+    candidates: list[dict]
+    chunks: list[dict]
     answer: str
     answer_streamed: bool
     rerank_fallback: bool
-    images_used: list[dict]  # [{n, chunk_id, paper_id, path}] -- paths only, no bytes
-    images_skipped: list[dict]  # [{chunk_id, path, reason}]
-    image_fallback: bool  # True if the LLM call with images failed -> text-only retry
+    images_used: list[dict]
+    images_skipped: list[dict]
+    image_fallback: bool
     history_summary: Optional[str]
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 def _build_filter(
     paper_id: Optional[str], has_picture: Optional[bool]
 ) -> Optional[models.Filter]:
@@ -215,7 +205,6 @@ def _format_context(
         part = f"[{n}] Paper: {c['paper_id']}\nContent: {c['text']}"
         nums = (images_by_chunk or {}).get(c.get("chunk_id") or "")
         if nums:
-            # images are sent as content blocks after the text; this label ties each image to its chunk.
             part += "\nAttached for this chunk: " + ", ".join(
                 f"Image {n}" for n in nums
             )
@@ -228,7 +217,7 @@ def _slim_candidate(c: dict) -> dict:
         "rank": c["hybrid_rank"],
         "chunk_id": c["chunk_id"],
         "paper_id": c["paper_id"],
-        "score": c["score"],  # RRF
+        "score": c["score"],
     }
 
 
@@ -363,9 +352,6 @@ def _build_messages(
     ]
 
 
-# ---------------------------------------------------------------------------
-# Graph factory
-# ---------------------------------------------------------------------------
 def build_rag_graph(
     embedder: QueryEmbedder,
     client: QdrantClient,
@@ -387,7 +373,6 @@ def build_rag_graph(
 
     options = cache.options if cache is not None else (cache_options or CacheOptions())
     cache_store = cache or (SemanticCache(client, options) if use_cache else None)
-    # Explicit allowlist: never fingerprint credentials or serialize the entire client.
     cache_config = {
         "schema": 4,
         "retrieval_calls": MAX_RETRIEVAL_CALLS,
@@ -448,7 +433,6 @@ def build_rag_graph(
                 num_images=str(len(used)),
                 image_paths=", ".join(i["path"] for i in used),
             )
-        # A child observation makes propagation visible even on hits (no LLM call).
         try:
             with propagate_attributes(tags=tags, metadata=metadata):
                 with get_client().start_as_current_observation(
@@ -470,7 +454,6 @@ def build_rag_graph(
             "rewritten_query": state["query"],
         }
         try:
-            # Compute sparse weights too: a miss can reuse the complete hybrid embedding.
             embedded = await asyncio.to_thread(embed_query, state["query"], embedder)
             update["cache_embedding"] = embedded
             assert cache_store is not None
@@ -633,7 +616,6 @@ def build_rag_graph(
             "rerank_fallback": rerank_fallback,
         }
         if request is None:
-            # The provider may reject a replay of its malformed tool message.
             history.append(HumanMessage(content=feedback))
         else:
             assert call is not None
@@ -711,8 +693,6 @@ def build_rag_graph(
             )
             run_config = _trace_config(config, images, skipped, fallback=fallback)
             if tools_available:
-                # An invocation with tools can contain provisional text. Only the
-                # completed message tells us whether that text is an answer.
                 response = await agent.ainvoke(
                     [*messages, *state.get("tool_history", [])], config=run_config
                 )
@@ -820,9 +800,6 @@ def build_rag_graph(
     return RagGraph(builder.compile())
 
 
-# ---------------------------------------------------------------------------
-# Public turn facade
-# ---------------------------------------------------------------------------
 def _canonical_sources(
     chunks: list[dict], images_used: Optional[list[dict]] = None
 ) -> list[Source]:

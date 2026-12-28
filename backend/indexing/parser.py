@@ -19,7 +19,7 @@ from pydantic import AnyUrl
 
 try:
     from .paths import BACKEND_DIR, PARSED_DIR, PREPROCESSED_HTML_DIR
-except ImportError:  # Also allow `python indexing/parser.py`.
+except ImportError:
     from paths import BACKEND_DIR, PARSED_DIR, PREPROCESSED_HTML_DIR
 
 
@@ -153,7 +153,6 @@ def main():
         print(f"Error importing Docling components: {e}")
         sys.exit(1)
 
-    # 1. Setup HTML backend options
     html_options_kwargs: dict[str, Any] = {"fetch_images": True}
     if (
         "max_image_data_base64_bytes"
@@ -162,7 +161,6 @@ def main():
         html_options_kwargs["max_image_data_base64_bytes"] = 100 * 1024 * 1024
     html_options = HTMLBackendOptions(**html_options_kwargs)
 
-    # 2. Setup enrichment (picture description) pipeline options, if enabled.
     convert_pipeline_options = None
     if gemini_api_key:
         convert_pipeline_options = build_convert_pipeline_options(
@@ -172,7 +170,6 @@ def main():
     else:
         print("Picture description disabled (--no-picture-description).")
 
-    # 3. Setup DocumentConverter
     format_options = {
         InputFormat.HTML: FormatOption(
             pipeline_cls=SimplePipeline,
@@ -196,7 +193,6 @@ def main():
         md_path = paper_output_dir / f"{paper_id}.md"
         json_path = paper_output_dir / f"{paper_id}.docling.json"
 
-        # --- RESUME CAPABILITY ---
         if json_path.exists() and md_path.exists() and not args.force:
             print(f"\nSkipping {paper_id} (already processed).")
             continue
@@ -206,17 +202,15 @@ def main():
 
         print(f"\nProcessing {paper_id}...")
 
-        # --- RETRY LOGIC FOR NETWORK TIMEOUTS ---
         max_retries = 3
-        doc = None  # reset per paper; also makes `doc` always bound
+        doc = None
         for attempt in range(1, max_retries + 1):
             try:
                 conv_res = doc_converter.convert(html_path)
                 doc = conv_res.document
-                break  # Exit retry loop on success
+                break
             except Exception as e:
                 err_str = str(e).lower()
-                # If we hit the daily limit, stop the entire script immediately
                 if "429" in err_str or "resource has been exhausted" in err_str:
                     print("\n[FATAL] Hit API daily quota. Stopping script.")
                     print(
@@ -234,12 +228,10 @@ def main():
                 f"  Failed to process {paper_id} after {max_retries} attempts. Skipping."
             )
             failures.append(paper_id)
-            time.sleep(5)  # Brief pause before moving to the next paper
+            time.sleep(5)
             continue
 
-        # --- PROCESSING & SAVING ---
         try:
-            # 1. SAVE MARKDOWN
             save_md_kwargs: dict[str, Any] = {"image_mode": ImageRefMode.REFERENCED}
             sig_md_params = inspect.signature(doc.save_as_markdown).parameters
             for p in ["image_dir", "artifacts_dir", "artifacts_path"]:
@@ -248,7 +240,6 @@ def main():
                     break
             doc.save_as_markdown(md_path, **save_md_kwargs)
 
-            # 2. SAVE JSON
             save_json_kwargs: dict[str, Any] = {"image_mode": ImageRefMode.REFERENCED}
             sig_json_params = inspect.signature(doc.save_as_json).parameters
             for p in ["image_dir", "artifacts_dir", "artifacts_path"]:
@@ -257,7 +248,6 @@ def main():
                     break
             doc.save_as_json(json_path, **save_json_kwargs)
 
-            # 3. CLEANUP ARTIFACTS FOLDERS
             default_artifacts_dir = paper_output_dir / f"{paper_id}_artifacts"
             if default_artifacts_dir.exists() and default_artifacts_dir.is_dir():
                 for img_file in default_artifacts_dir.iterdir():
@@ -266,7 +256,6 @@ def main():
                 shutil.rmtree(default_artifacts_dir)
                 print(f"  Reorganized images into {artifacts_dir}")
 
-            # 4. FIX JSON PATHS & SANITIZE DESCRIPTIONS
             if json_path.exists():
                 json_content = json_path.read_text(encoding="utf-8")
                 json_content = json_content.replace(
@@ -284,7 +273,6 @@ def main():
                     f"  Cleaned up JSON paths, stripped base64, and sanitized descriptions."
                 )
 
-            # 5. FIX MARKDOWN PATHS & SANITIZE DESCRIPTIONS
             if md_path.exists():
                 md_content = md_path.read_text(encoding="utf-8")
                 md_content = re.sub(

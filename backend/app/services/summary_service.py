@@ -27,13 +27,9 @@ from app.services.conversation_service import save_summary
 
 logger = logging.getLogger(__name__)
 
-# Conservative on purpose: there is no exact tokenizer for the served model
-# model, and French/Arabic text tokenizes worse than English. Swap
-# estimate_tokens() if you later get real counts.
 CHARS_PER_TOKEN = 3
 MESSAGE_OVERHEAD_TOKENS = 4
 
-# What we assume a summary costs when planning (the prompt asks for <= 250 words
 SUMMARY_BUDGET_TOKENS = 500
 SUMMARY_MAX_CHARS = 4000
 
@@ -57,9 +53,6 @@ reached or questions left open.
 - Output only the summary: no preamble, no title."""
 
 
-# ---------------------------------------------------------------------------
-# Pure helpers
-# ---------------------------------------------------------------------------
 def estimate_tokens(text: Optional[str]) -> int:
     if not text:
         return 0
@@ -74,7 +67,7 @@ def _turn_starts(history: list[dict]) -> list[int]:
     """Index of the first message of each turn (a turn starts at a user message)."""
     starts = [i for i, m in enumerate(history) if m.get("role") == "user"]
     if not starts or starts[0] != 0:
-        starts.insert(0, 0)  # stray leading messages join the first turn
+        starts.insert(0, 0)
     return starts
 
 
@@ -99,7 +92,7 @@ def plan_compaction(
     starts = _turn_starts(history)
     max_drop = len(starts) - max(1, min_keep_turns)
     if max_drop < 1:
-        return None  # everything left is "recent"; nothing we are allowed to cut
+        return None
 
     bounds = starts + [len(history)]
     turn_tokens = [
@@ -109,7 +102,6 @@ def plan_compaction(
     tail = sum(turn_tokens)
 
     dropped = 0
-    # Drop at least one turn, then keep dropping until summary + tail fits the target.
     while dropped < max_drop and (
         dropped == 0 or summary_budget_tokens + tail > target_tokens
     ):
@@ -145,9 +137,6 @@ def _clean_summary(raw) -> str:
     return text[:SUMMARY_MAX_CHARS]
 
 
-# ---------------------------------------------------------------------------
-# LLM + orchestration
-# ---------------------------------------------------------------------------
 async def summarize_turns(
     llm: BaseChatModel,
     prior_summary: Optional[str],
@@ -174,7 +163,6 @@ async def summarize_turns(
             timeout=timeout,
         )
         text = _clean_summary(msg.content)
-        # Same guard as title_service: some Gemma outputs leak "<unused..>" tokens.
         if text and "<unused" not in text:
             return text
         logger.warning("Summary came back empty or malformed")
@@ -214,9 +202,6 @@ async def compact_history(
         new_summary = await summarize_turns(llm, summary, head, config=config)
 
         if new_summary is None:
-            # History is only slightly over the trigger, so sending it as-is is
-            # safe and loses nothing; the next request retries. Only if it has
-            # grown far past the trigger do we drop the old turns for this request.
             total = estimate_tokens(summary) + sum(message_tokens(m) for m in history)
             if total > 2 * settings.history_trigger_tokens:
                 logger.warning(

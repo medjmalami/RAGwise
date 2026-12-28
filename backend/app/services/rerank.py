@@ -31,7 +31,6 @@ class CohereReranker:
         top_n: int,
         min_score: float | None = None,
     ) -> list[dict]:
-        # Cohere rejects empty/None documents, so drop chunks without text.
         docs = [c for c in chunks if c.get("text")]
         if not docs:
             return []
@@ -44,15 +43,15 @@ class CohereReranker:
         )
 
         reranked: list[dict] = []
-        for r in response.results:  # already sorted by relevance, descending
+        for r in response.results:
             if min_score is not None and r.relevance_score < min_score:
                 continue
             chunk = docs[r.index]
             reranked.append(
                 {
                     **chunk,
-                    "retrieval_score": chunk["score"],  # original RRF score
-                    "score": float(r.relevance_score),  # Cohere relevance
+                    "retrieval_score": chunk["score"],
+                    "score": float(r.relevance_score),
                 }
             )
         return reranked

@@ -32,13 +32,12 @@ from typing import cast
 
 try:
     from .paths import CHUNKS_DIR, EMBED_STATE_DIR
-except ImportError:  # Also allow `python indexing/embeder.py`.
+except ImportError:
     from paths import CHUNKS_DIR, EMBED_STATE_DIR
 
-# Fixed namespace so uuid5(CHUNK_ID_NAMESPACE, chunk_id) is stable across runs/machines.
 CHUNK_ID_NAMESPACE = uuid.UUID("d6e1b3c2-8f2a-4b7a-9c1d-2f6a7e9b0c3d")
 
-DENSE_DIM = 1024  # BGE-M3's dense output size.
+DENSE_DIM = 1024
 
 
 def resolve_device(requested, require_cuda):
@@ -141,7 +140,6 @@ def collection_exists(client, collection_name):
     try:
         return client.collection_exists(collection_name)
     except AttributeError:
-        # Older qdrant-client without collection_exists().
         existing = {c.name for c in client.get_collections().collections}
         return collection_name in existing
 
@@ -184,7 +182,6 @@ def ensure_collection(client, collection_name, use_sparse, recreate, on_disk):
         sparse_vectors_config=sparse_vectors_config,
     )
 
-    # Payload indexes for the filters you'll actually use at retrieval time.
     client.create_payload_index(
         collection_name=collection_name,
         field_name="paper_id",
@@ -351,7 +348,7 @@ def main():
         grpc_port=args.qdrant_grpc_port,
     )
     try:
-        client.get_collections()  # cheap round-trip that confirms the connection actually works
+        client.get_collections()
     except Exception as e:
         print(
             f"Error: couldn't reach Qdrant ({'gRPC' if prefer_grpc else 'REST'}): {e}"

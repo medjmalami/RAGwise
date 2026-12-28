@@ -27,7 +27,7 @@ PASS = "PASS"
 WARN = "WARN"
 FAIL = "FAIL"
 
-results = []  # list of (status, message)
+results = []
 
 
 def log(status, message):

@@ -58,7 +58,6 @@ async def create_conversation(
 ) -> Conversation:
     conversation = Conversation(id=conversation_id, user_id=user_id, title=title)
     db.add(conversation)
-    # Flush so the row exists before messages reference it.
     await db.flush()
     return conversation
 
@@ -80,9 +79,6 @@ async def add_message(
         trace_id=trace_id,
     )
     db.add(message)
-    # Flush per message: created_at is now() = transaction start in Postgres,
-    # so messages in one transaction tie on it. Ordering relies on the id
-    # tiebreaker, which needs strictly increasing ids in insertion order.
     await db.flush()
     return message
 
@@ -199,8 +195,6 @@ async def save_summary(
         .values(
             summary=summary,
             summary_upto_message_id=upto_message_id,
-            # Set explicitly so onupdate=func.now() doesn't bump it; compaction
-            # isn't user activity (touch_conversation does that per turn).
             updated_at=Conversation.updated_at,
         )
         .execution_options(synchronize_session=False)

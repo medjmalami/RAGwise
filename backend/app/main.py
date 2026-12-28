@@ -24,7 +24,6 @@ from app.services.retrieve_from_qdrant import QueryEmbedder
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # --- STARTUP ---
     print("Initializing Langfuse...")
     Langfuse(
         public_key=settings.langfuse_public_key,
@@ -59,7 +58,6 @@ async def lifespan(app: FastAPI):
     cache_client = None
     cleanup_task = None
     if settings.semantic_cache_enabled:
-        # A separate transport bounds cache I/O without shortening retrieval timeouts.
         try:
             cache_client = QdrantClient(
                 url=os.environ.get("QDRANT_URL", "http://localhost:6333"),
@@ -87,9 +85,8 @@ async def lifespan(app: FastAPI):
     app.state.turn_runner = runner
 
     try:
-        yield  # Server runs here, handling requests
+        yield
     finally:
-        # --- SHUTDOWN ---
         print("Shutting down: Closing Qdrant connection...")
         if cleanup_task is not None:
             cleanup_task.cancel()
@@ -106,7 +103,6 @@ app = FastAPI(
     telemetry={"tracer_provider": create_tracer_provider(), "auto_configure": False},
 )
 
-# Register routes
 app.include_router(router)
 app.include_router(auth_router)
 app.include_router(conversations_router)

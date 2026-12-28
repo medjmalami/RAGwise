@@ -28,11 +28,10 @@ from pathlib import Path
 
 from qdrant_client import QdrantClient, models
 
-# Support direct execution from backend/ without requiring PYTHONPATH.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.services.semantic_cache import ensure_cache_collection
 
-DENSE_DIM = 1024  # BGE-M3 dense output size.
+DENSE_DIM = 1024
 DEFAULT_MAIN_COLLECTION = "ragwise_arxiv"
 DEFAULT_CACHE_COLLECTION = "ragwise_cache"
 
@@ -153,7 +152,7 @@ def main() -> None:
         grpc_port=args.qdrant_grpc_port,
     )
     try:
-        client.get_collections()  # confirm the connection actually works
+        client.get_collections()
     except Exception as e:
         print(
             f"Error: couldn't reach Qdrant ({'gRPC' if prefer_grpc else 'REST'}): {e}"

@@ -12,8 +12,6 @@ MSG: Any = [{"role": "user", "content": "Reply with exactly three words."}]
 
 
 def _g(tc: dict) -> dict[str, Any]:
-    # Google documents Gemini-specific fields under a nested "extra_body" key.
-    # The outer one is the OpenAI SDK argument, the inner one is the JSON key.
     return {"extra_body": {"extra_body": {"google": {"thinking_config": tc}}}}
 
 

@@ -11,7 +11,6 @@ from ragas.testset import Testset, TestsetGenerator
 from ragas.testset.graph import KnowledgeGraph, Node, NodeType
 from ragas.testset.transforms import apply_transforms, default_transforms
 
-# --- CONFIGURATION ---
 QDRANT_URL = "http://localhost:6333"
 QDRANT_API_KEY = None
 COLLECTION_NAME = "ragwise_arxiv"
@@ -30,7 +29,6 @@ def rough_token_estimate(text: str) -> int:
     return max(1, len(text) // 4)
 
 
-# --- 1. FETCH RANDOM BATCH FROM QDRANT ---
 print(f"Fetching a pool of {FETCH_POOL} chunks from Qdrant...")
 client = QdrantClient(url=QDRANT_URL, api_key=QDRANT_API_KEY)
 
@@ -75,7 +73,6 @@ if short_ratio > 0.75:
         "document-building loop."
     )
 
-# --- 3. BUILD KNOWLEDGE GRAPH ---
 print("Building Knowledge Graph from documents...")
 kg = KnowledgeGraph()
 for doc in docs:
@@ -89,7 +86,6 @@ for doc in docs:
         )
     )
 
-# --- 4. APPLY TRANSFORMS ---
 print("Initializing Ollama LLM and BGE-M3 embedder...")
 generator_llm = LangchainLLMWrapper(ChatOllama(model="gemma4:31b-cloud"))
 generator_embeddings = LangchainEmbeddingsWrapper(
@@ -112,7 +108,6 @@ print(
     f"Saved enriched knowledge graph to {KG_CACHE_PATH} (reload with KnowledgeGraph.load(...) if generation fails partway)."
 )
 
-# --- 5. GENERATE TEST SET ---
 print("Generating test set...")
 generator = TestsetGenerator(
     llm=generator_llm, embedding_model=generator_embeddings, knowledge_graph=kg
@@ -124,7 +119,6 @@ dataset = generator.generate(
 )
 assert isinstance(dataset, Testset)
 
-# --- 6. SAVE OUTPUT ---
 df = dataset.to_pandas()
 df.to_csv(OUTPUT_CSV, index=False)
 print(f"Test set generated and saved to {OUTPUT_CSV}")

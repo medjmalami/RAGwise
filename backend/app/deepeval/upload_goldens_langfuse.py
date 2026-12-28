@@ -39,7 +39,6 @@ from langfuse import Langfuse
 from app.config.config import settings
 
 
-# Columns that DeepEval stores as JSON-encoded lists.
 LIST_COLUMNS = [
     "used_source_files",
     "context_paper_ids",
@@ -49,8 +48,6 @@ LIST_COLUMNS = [
     "evolutions",
 ]
 
-# Columns to drop into dataset-item metadata (everything except the two that
-# become input / expected_output).
 METADATA_COLUMNS = [
     "golden_id",
     "n_papers_used",
@@ -125,13 +122,9 @@ def main():
     )
     args = parser.parse_args()
 
-    # Read as object dtype and replace every NaN with Python None so httpx's
-    # strict JSON encoder (allow_nan=False) never sees NaN/Infinity.
     df = pd.read_csv(args.csv_path).astype(object).where(pd.notna, None)
     print(f"Loaded {len(df)} rows from {args.csv_path}")
 
-    # Parse every JSON-encoded list column up front so failures are loud and
-    # early rather than mid-upload.
     for col in LIST_COLUMNS:
         if col in df.columns:
             df[col] = df[col].apply(parse_json_list)
@@ -163,9 +156,6 @@ def main():
     try:
         for i, (_, row) in enumerate(df.iterrows(), start=1):
             metadata = {col: json_safe(row.get(col)) for col in METADATA_COLUMNS}
-            # Drop None-valued top-level keys to keep the dataset item tidy.
-            # We keep the list-valued fields (even if empty) because they are
-            # structural — an empty `evolutions` list is meaningful.
             metadata = {
                 k: v
                 for k, v in metadata.items()

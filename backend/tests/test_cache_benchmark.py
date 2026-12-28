@@ -340,7 +340,6 @@ async def test_make_task_reads_typed_cache_outcomes_and_answer(harness):
         "probe question",
         condition={"has_history": True},
     )
-    # Follow-up expects skipped/follow_up, so use a matching typed probe.
     probe_results["cache_on"] = TurnResult(
         answer="Seed answer [1].",
         sources=sources,

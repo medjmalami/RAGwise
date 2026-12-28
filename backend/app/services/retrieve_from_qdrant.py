@@ -22,23 +22,16 @@ from typing import TYPE_CHECKING, Optional, cast
 
 from qdrant_client import QdrantClient, models
 
-# FlagEmbedding/torch/numpy are heavy imports, so they're loaded lazily at
-# runtime inside QueryEmbedder.load(). This TYPE_CHECKING import gives the
-# type checker real symbols for annotations/casts without paying that cost
-# at import time.
 if TYPE_CHECKING:
     import numpy as np
     from FlagEmbedding import BGEM3FlagModel
 
 DENSE_DIM = 1024
 DEFAULT_COLLECTION = "ragwise_arxiv"
-DEFAULT_MAX_LENGTH = 640  # Match the value used at chunk-embedding time.
-DEFAULT_PREFETCH_LIMIT = 20  # Candidates each prefetch pulls before fusion.
+DEFAULT_MAX_LENGTH = 640
+DEFAULT_PREFETCH_LIMIT = 20
 
 
-# ---------------------------------------------------------------------------
-# Model wrapper — load BGEM3FlagModel once, reuse across queries.
-# ---------------------------------------------------------------------------
 @dataclass
 class QueryEmbedder:
     """Wraps a BGEM3FlagModel so we pay the load cost once.
@@ -48,8 +41,8 @@ class QueryEmbedder:
     """
 
     model_name: str = "BAAI/bge-m3"
-    device: Optional[str] = None  # None → auto (cuda if available else cpu)
-    use_fp16: bool = True  # Ignored on CPU.
+    device: Optional[str] = None
+    use_fp16: bool = True
     max_length: int = DEFAULT_MAX_LENGTH
     _model: Optional["BGEM3FlagModel"] = field(default=None, init=False, repr=False)
 
@@ -67,10 +60,6 @@ class QueryEmbedder:
     def model(self) -> "BGEM3FlagModel":
         if self._model is None:
             self.load()
-        # Re-check explicitly (rather than trusting the branch above) so the
-        # type checker re-narrows self._model to non-None here, instead of
-        # inferring across the self.load() call — that cross-call inference
-        # is what was collapsing this property's return type to None.
         if self._model is None:
             raise RuntimeError(
                 f"Failed to load {self.model_name}: self._model is still None "
@@ -79,9 +68,6 @@ class QueryEmbedder:
         return self._model
 
 
-# ---------------------------------------------------------------------------
-# Function 1: embed a query.
-# ---------------------------------------------------------------------------
 def embed_query(
     query: str,
     embedder: QueryEmbedder,
@@ -122,29 +108,16 @@ def embed_query(
         return_colbert_vecs=False,
     )
 
-    # BGEM3FlagModel.encode()'s return annotation is a plain Dict[str, ...]
-    # with one Union value type shared across every key, rather than a
-    # TypedDict with a distinct type per key. So the checker treats
-    # out["dense_vecs"][0] as possibly being the same type as
-    # out["lexical_weights"][0] (a Dict[str, float]) — hence "tolist" not
-    # existing on that branch. Which key holds which shape is fixed by the
-    # return_dense/return_sparse flags we passed above, so cast each
-    # extraction to what's actually there.
     dense = cast("np.ndarray", out["dense_vecs"])[0]
     dense = dense.tolist() if hasattr(dense, "tolist") else list(dense)
 
     result: dict = {"dense": dense}
     if return_sparse:
-        # BGE-M3 returns {token_id_str: weight}; keep that shape here and
-        # convert to Qdrant's SparseVector only at retrieval time.
         lexical_weights = cast("list[dict[str, float]]", out["lexical_weights"])
         result["sparse"] = lexical_weights[0] or {}
     return result
 
 
-# ---------------------------------------------------------------------------
-# Function 2: retrieve top-k chunks via hybrid (dense + sparse) search.
-# ---------------------------------------------------------------------------
 def _to_sparse_vector(lexical_weights: dict) -> models.SparseVector:
     """Mirror of embed_to_qdrant.to_sparse_vector: indices sorted ascending.
 
@@ -247,9 +220,6 @@ def retrieve_top_k(
             )
         )
 
-    # When `prefetch` has >1 entry and `query` is None, Qdrant applies RRF
-    # fusion automatically. `using` is required at the top level by the API
-    # but is ignored during pure fusion — pass "dense" as a harmless default.
     response = client.query_points(
         collection_name=collection,
         prefetch=prefetch,
@@ -276,11 +246,7 @@ def retrieve_top_k(
     return results
 
 
-# ---------------------------------------------------------------------------
-# Example usage.
-# ---------------------------------------------------------------------------
 if __name__ == "__main__":
-    # Build clients once. In a service: do this in app startup, not per request.
     embedder = QueryEmbedder().load()
 
     client = QdrantClient(
@@ -292,11 +258,9 @@ if __name__ == "__main__":
 
     query = "What is the asymptotic regret of Thompson sampling for linear bandits?"
 
-    # 1. Just the embedding (e.g. to log, cache, or hand to a reranker).
     vec = embed_query(query, embedder)
     print(f"dense dim: {len(vec['dense'])}, sparse nnz: {len(vec['sparse'])}")
 
-    # 2. Top-k chunks, hybrid retrieval.
     hits = retrieve_top_k(
         query=query,
         client=client,
@@ -307,7 +271,6 @@ if __name__ == "__main__":
     for h in hits:
         print(f"[{h['score']:.4f}] {h['paper_id']} :: {h['text'][:160]}...")
 
-    # 3. Same query, but scoped to one paper via payload filter.
     scoped = retrieve_top_k(
         query=query,
         client=client,

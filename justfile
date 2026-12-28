@@ -68,6 +68,10 @@ dev: _ensure-deps migrate
 
     wait -n "${pids[@]}"
 
+# Check backend code for disallowed comments
+lint-comments:
+    cd backend && uv run python scripts/check_no_comments.py
+
 # Run backend tests in a test-only environment
 test:
     cd backend && uv run --locked --no-default-groups --group test pytest

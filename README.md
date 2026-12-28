@@ -268,7 +268,7 @@ The indexing pipeline is optional if you already have a populated Qdrant collect
 
 ## Tests
 
-Backend regression tests live in `backend/tests/` and use pytest; run them from `backend/` with `uv run --locked --no-default-groups --group test pytest` (or `just test` from the repository root). The frontend citations test runs with `bun test` from `frontend/`. GitHub Actions runs backend tests, frontend tests, and Gitleaks on pull requests and pushes to `main`, and all three checks block merging.
+Backend regression tests live in `backend/tests/` and use pytest; run them from `backend/` with `uv run --locked --no-default-groups --group test pytest` (or `just test` from the repository root). Backend source files disallow explanatory comments (shebangs and tool directives are allowed); run `just lint-comments` from the repository root to check. The frontend citations test runs with `bun test` from `frontend/`. GitHub Actions runs backend tests, frontend tests, and Gitleaks on pull requests and pushes to `main`, and all three checks block merging.
 
 ## Development notes
 

@@ -9,7 +9,6 @@ from app.services.vision_llm import PathImageChatOpenAI
 
 T = TypeVar("T", bound=ChatOpenAI)
 
-# What to send to turn thinking off, per server family.
 _NO_THINK: dict[str, dict] = {
     "unsupported": {},
     "reasoning_effort": {"reasoning_effort": "none"},
@@ -31,7 +30,6 @@ def _make(
     if not thinking:
         body.update(_NO_THINK[settings.llm_thinking_control])
     if max_tokens is not None and settings.llm_token_limit_field == "max_tokens":
-        # ChatOpenAI rewrites its token limit to max_completion_tokens.
         body["max_tokens"] = max_tokens
         max_tokens = None
     return cls(

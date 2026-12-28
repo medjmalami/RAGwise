@@ -19,7 +19,7 @@ from tqdm import tqdm
 
 try:
     from .paths import ASSETS_DIR, HTML_DIR, PREPROCESSED_HTML_DIR
-except ImportError:  # Also allow `python indexing/preprocess.py`.
+except ImportError:
     from paths import ASSETS_DIR, HTML_DIR, PREPROCESSED_HTML_DIR
 
 
@@ -87,16 +87,14 @@ def _process_one(html_path: Path) -> tuple[str, str, str]:
         html = html_path.read_text(encoding="utf-8")
         soup = BeautifulSoup(html, "html.parser")
 
-        # 1. Extract only the paper content
         article = soup.find("article", class_="ltx_document")
         if not article:
             article = soup.find("main") or soup
 
-        # 2. Inline images
         assets_dir = ASSETS_DIR / arxiv_id
         for img in article.find_all("img"):
             raw_src = img.get("src")
-            if isinstance(raw_src, list):  # AttributeValueList is a list subclass
+            if isinstance(raw_src, list):
                 raw_src = raw_src[0] if raw_src else ""
             src = (raw_src or "").strip()
             if not src or src.lower().startswith("data:"):
@@ -113,7 +111,6 @@ def _process_one(html_path: Path) -> tuple[str, str, str]:
             else:
                 img.decompose()
 
-        # 3. Wrap in a full valid HTML document!
         clean_html = f"""<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8"><title>{arxiv_id}</title></head>
